@@ -23,6 +23,7 @@
 #include "DBusHelpers.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <format>
 #include <stdexcept>
 
@@ -185,6 +186,16 @@ namespace cxxbus
     std::size_t const endPos = dbusAddress.find(",", pos);
 
     return std::string{dbusAddress.substr(pos + 5, endPos - (pos + 5))};
+  }
+
+  bool IsAddressListenable(std::string const& address)
+  {
+    return std::filesystem::is_directory(address);
+  }
+
+  bool IsAddressConnectable(std::string const& address)
+  {
+    return std::filesystem::is_socket(address);
   }
 
   std::string HexEncodeString(std::string const& str)

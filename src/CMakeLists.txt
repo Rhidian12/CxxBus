@@ -21,7 +21,8 @@ add_library(cxxbus-lib  DBus.cpp
                         DBusTypes.cpp
                         Log.cpp
                         DBusMatchRule.cpp
-                        MessageBuffer.cpp)
+                        MessageBuffer.cpp
+                        DBusServer.cpp)
 
 target_include_directories(cxxbus-lib PUBLIC ${thirdparty-include-dir})
 target_link_libraries(cxxbus-lib PRIVATE pch-target)

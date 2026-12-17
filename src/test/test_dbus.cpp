@@ -12,12 +12,14 @@
 #include <boost/system/detail/error_code.hpp>
 #include <cstdint>
 #include <exception>
+#include <filesystem>
 #include <functional>
 
 #include "src/DBus.h"
 #include "src/DBusConnection.h"
 #include "src/DBusMatchRule.h"
 #include "src/DBusMessage.h"
+#include "src/DBusServer.h"
 #include "src/DBusTypes.h"
 #include "src/IncomingDBusMessage.h"
 #include "src/Log.h"
@@ -753,7 +755,7 @@ TYPED_TEST(DBusConnectionTestSuite, TestSystemBus)
       else
       {
         LOG_ERROR(LOGGER, "DBusError: {} - {}", ex.GetErrorName(), ex.GetErrorReason());
-        throw;
+        ADD_FAILURE() << "DBusError: " << ex.GetErrorName() << " - " << ex.GetErrorReason();
       }
     }
   };
@@ -1300,5 +1302,24 @@ TYPED_TEST(DBusConnectionTestSuite, TestNameRequesting)
     EXPECT_FALSE(std::ranges::contains(conn2->GetWellKnownNames(), DBusWellKnownName{"com.dbus.CxxTest"}));
 
     co_await conn2->Close();
+  };
+}
+
+TYPED_TEST(DBusConnectionTestSuite, TestListen)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    std::unique_ptr<DBusServer> server{TypeParam::Listen(this->ioService, "/tmp")};
+    EXPECT_EQ(server->GetEndpoint(), "/tmp/cxxbus-socket-1");
+
+    LOG_INFO(LOGGER, "Creating DBus Connection via specific address");
+    this->conn = co_await TypeParam::ConnectP2P(this->ioService, server->GetEndpoint());
+
+    co_await server->Close();
+    server.reset();
+
+    EXPECT_FALSE(std::filesystem::exists("/tmp/cxxbus-socket-1"));
+
+    co_return;
   };
 }

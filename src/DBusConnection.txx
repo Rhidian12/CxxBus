@@ -22,11 +22,15 @@
 
 #pragma once
 
+#include <unistd.h>
+
 #include <algorithm>
 #include <boost/asio/any_io_executor.hpp>
+#include <boost/asio/as_tuple.hpp>
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/co_spawn.hpp>
 #include <boost/asio/detached.hpp>
+#include <boost/asio/detail/impl/socket_ops.ipp>
 #include <boost/asio/executor_work_guard.hpp>
 #include <boost/asio/experimental/channel.hpp>
 #include <boost/asio/io_context.hpp>
@@ -56,6 +60,7 @@
 #include "DBusMatchRule.h"
 #include "DBusMessage.h"
 #include "DBusNameCache.h"
+#include "DBusServer.h"
 #include "DBusTypes.h"
 #include "IncomingDBusMessage.h"
 #include "Log.h"
@@ -123,17 +128,19 @@ namespace cxxbus
   template <bool SingleThreaded>
   boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>>
   DBusConnectionImpl<SingleThreaded>::Create(boost::asio::io_context& userIOContext,
-                                             std::optional<DBusWellKnownName> wellKnownName, BusType busType)
+                                             std::optional<DBusWellKnownName> wellKnownName, BusType busType,
+                                             std::optional<std::string> address /* = std::nullopt */)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(userIOContext)};
 
     if constexpr (SingleThreaded)
     {
-      co_await conn->Connect(busType, std::move(wellKnownName));
+      co_await conn->Connect(busType, std::move(wellKnownName), std::move(address));
     }
     else
     {
-      co_await boost::asio::co_spawn(conn->m_state->activeContext, conn->Connect(busType, std::move(wellKnownName)),
+      co_await boost::asio::co_spawn(conn->m_state->activeContext,
+                                     conn->Connect(busType, std::move(wellKnownName), std::move(address)),
                                      boost::asio::use_awaitable);
     }
 
@@ -143,11 +150,13 @@ namespace cxxbus
   template <bool SingleThreaded>
   std::shared_ptr<DBusConnectionImpl<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::CreateDetached(
       boost::asio::io_context& userIOContext, std::optional<DBusWellKnownName> wellKnownName,
-      std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType)
+      std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType,
+      std::optional<std::string> address /* = std::nullopt */)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(userIOContext)};
 
-    boost::asio::co_spawn(conn->m_state->activeContext, conn->Connect(busType, std::move(wellKnownName)),
+    boost::asio::co_spawn(conn->m_state->activeContext,
+                          conn->Connect(busType, std::move(wellKnownName), std::move(address)),
                           [&userIOContext, cb = std::move(onConnectedCallback)](std::exception_ptr e)
                           {
                             if (e)
@@ -166,14 +175,70 @@ namespace cxxbus
 
   template <bool SingleThreaded>
   std::shared_ptr<DBusConnectionImpl<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::CreateSync(
-      boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType)
+      boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType,
+      std::optional<std::string> address /* = std::nullopt */)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(ioService)};
     WaitOnAsyncWork<void>(*conn->m_state->strand,
-                          [conn, busType, wellKnownName = std::move(wellKnownName)]() -> boost::asio::awaitable<void>
-                          { return conn->Connect(busType, std::move(wellKnownName)); });
+                          [conn, busType, wellKnownName = std::move(wellKnownName),
+                           address = std::move(address)]() -> boost::asio::awaitable<void>
+                          { return conn->Connect(busType, std::move(wellKnownName), std::move(address)); });
 
     return conn;
+  }
+
+  template <bool SingleThreaded>
+  boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>>
+  DBusConnectionImpl<SingleThreaded>::CreateServer(boost::asio::io_context& ioContext,
+                                                   boost::asio::local::stream_protocol::socket socket)
+  {
+    LOG_DEBUG(LOGGER, "Creating DBusConn for Server");
+    std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(ioContext, std::move(socket))};
+
+    // This is a server, so we don't have to explicitly connect
+    // We do have to receive the authentication flow from our client
+    LOG_DEBUG(LOGGER, "Ready to receive DBus Authentication flow");
+    co_await conn->ReceiveDBusAuthImpl();
+
+    // Now that we're authenticated we must start the read loop
+    LOG_DEBUG(LOGGER, "Starting Server's ReadLoop");
+    boost::asio::co_spawn(conn->m_state->activeContext, conn->ReadLoop(), boost::asio::detached);
+
+    co_return conn;
+  }
+
+  template <bool SingleThreaded>
+  std::unique_ptr<DBusServer> DBusConnectionImpl<SingleThreaded>::Listen(boost::asio::io_context& ioContext,
+                                                                         std::string const& directory)
+  {
+    if (!IsAddressListenable(directory))
+    {
+      LOG_ERROR(LOGGER, "Can only spawn a server on a *listenable* address. '{}' is not a valid listenable address.");
+      throw InvalidAddressError{directory + " is not a valid address"};
+    }
+
+    // DBusServer sets up an acceptor in its constructor which will be listening to connections
+    return std::make_unique<DBusServer>(ioContext, directory);
+  }
+
+  template <bool SingleThreaded>
+  boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>>
+  DBusConnectionImpl<SingleThreaded>::ConnectP2P(boost::asio::io_context& userIOContext, std::string address)
+  {
+    std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(userIOContext)};
+
+    if constexpr (SingleThreaded)
+    {
+      co_await conn->Connect(std::nullopt, std::nullopt, std::move(address));
+    }
+    else
+    {
+      co_await boost::asio::co_spawn(conn->m_state->activeContext,
+                                     conn->Connect(std::nullopt, std::nullopt, std::move(address)),
+                                     boost::asio::use_awaitable);
+    }
+
+    co_return conn;
   }
 
   template <bool SingleThreaded>
@@ -235,6 +300,66 @@ namespace cxxbus
   }
 
   template <bool SingleThreaded>
+  DBusConnectionImpl<SingleThreaded>::DBusConnectionImpl(boost::asio::io_context& ioService,
+                                                         boost::asio::local::stream_protocol::socket socket)
+    : m_state()
+    , m_userIOContext(ioService)
+  {
+    std::shared_ptr<boost::asio::io_context> ioContext{std::make_shared<boost::asio::io_context>()};
+    boost::asio::any_io_executor activeContext{m_userIOContext.get_executor()};
+
+    std::unique_ptr<boost::asio::strand<typename boost::asio::io_context::executor_type>> strand;
+    if constexpr (!SingleThreaded)
+    {
+      strand = std::make_unique<boost::asio::strand<typename boost::asio::io_context::executor_type>>(
+          ioContext->get_executor());
+      activeContext = *strand;
+    }
+
+    m_state = std::shared_ptr<InternalState>(new InternalState{
+        .ioContext = ioContext,
+        .replyChannels = {},
+        .fallbackReplyChannels = {},
+        .onIncomingSignal = {},
+        .messageFilters = {},
+        .messageFilterID = 0,
+        .onDisconnected = {},
+        .connectionReady = false,
+        .connectionCompleted = boost::asio::experimental::channel<void(boost::system::error_code)>{activeContext},
+        .nrOfWaiters = 0,
+        .strand = std::move(strand),
+        .socket = boost::asio::local::stream_protocol::socket{activeContext, boost::asio::local::stream_protocol(),
+                                                              socket.release()},
+        .uniqueConnection = std::nullopt,
+        .serial = 1,
+        .matchRules = {},
+        .nameCache = std::make_shared<DBusNameCache<SingleThreaded>>(*this),
+        .objectPathHandlers = {},
+        .mutex = {},
+        .workGuard = nullptr,
+        .ioThread = nullptr,
+        .activeContext = activeContext,
+        .shouldQuit = false,
+        .readLoopFinished = boost::asio::experimental::channel<void(boost::system::error_code)>{activeContext}});
+
+    if constexpr (!SingleThreaded)
+    {
+      m_state->workGuard =
+          std::make_unique<boost::asio::executor_work_guard<typename boost::asio::io_context::executor_type>>(
+              boost::asio::make_work_guard(*ioContext));
+      m_state->ioThread = std::make_shared<std::thread>(&IOThread, ioContext);
+    }
+
+    for (int i{}; i < CXXBUS_MAX_CONCURRENT_MESSAGES; ++i)
+    {
+      m_state->replyChannels.emplace_back(
+          boost::asio::experimental::channel<void(boost::system::error_code, IncomingDBusMessage)>{
+              m_state->activeContext, 1},
+          0, true);
+    }
+  }
+
+  template <bool SingleThreaded>
   DBusConnectionImpl<SingleThreaded>::~DBusConnectionImpl()
   {
     if constexpr (SingleThreaded)
@@ -261,6 +386,8 @@ namespace cxxbus
     if (m_state->socket.is_open())
     {
       boost::system::error_code ec;
+      std::ignore = m_state->socket.shutdown(boost::asio::local::stream_protocol::socket::shutdown_both, ec);
+      ec = boost::system::error_code{};
       std::ignore = m_state->socket.close(ec);
     }
     LOG_TRACE(LOGGER, "Closed socket");
@@ -285,7 +412,7 @@ namespace cxxbus
       co_return;
     }
 
-    LOG_ERROR(LOGGER, "Connection to the dbus-daemon was lost unexpectedly");
+    LOG_ERROR(LOGGER, "Connection to the dbus-daemon was lost");
     m_state->connectionReady = false;
 
     co_await Close(DONT_HOP);
@@ -310,7 +437,7 @@ namespace cxxbus
 
     LOG_TRACE(LOGGER, "Closing DBus Connection");
 
-    if (m_state->connectionReady)
+    if (m_state->connectionReady && m_state->uniqueConnection.has_value())
     {
       std::vector<MatchRuleInfo> rules{m_state->matchRules};
       for (MatchRuleInfo const& ruleInfo : rules)
@@ -384,11 +511,13 @@ namespace cxxbus
     std::shared_ptr<InternalState> state = m_state;
 
     // First send a single '\0' byte
+    LOG_TRACE(LOGGER, "Sending a single null byte to start authentication flow");
     co_await state->socket.async_send(boost::asio::buffer("\0", 1), boost::asio::use_awaitable);
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
 
     // Next we must authenticate ourselves, we use the EXTERNAL
     // authentication method
+    LOG_TRACE(LOGGER, "Authenticating ourself with the EXTERNAL method");
     std::string const auth = HexEncodeString(std::to_string(::getuid()));
     co_await state->socket.async_send(boost::asio::buffer(std::format("AUTH EXTERNAL {}\r\n", auth)),
                                       boost::asio::use_awaitable);
@@ -411,8 +540,68 @@ namespace cxxbus
   }
 
   template <bool SingleThreaded>
+  boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::ReceiveDBusAuthImpl()
+  {
+    std::vector<byte> data;
+
+    std::weak_ptr<DBusConnectionImpl> weakThis{this->shared_from_this()};
+    CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+
+    // We first get a single '\0' byte
+    co_await boost::asio::async_read(m_state->socket, boost::asio::dynamic_buffer(data, 1), boost::asio::use_awaitable);
+    data.clear();
+    LOG_TRACE(LOGGER, "Received first null byte. Starting authentication");
+
+    // Next the client will authenticate using the `EXTERNAL` method.
+    // TODO: Dont hardcode this to `EXTERNAL`
+    CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+    co_await boost::asio::async_read_until(m_state->socket, boost::asio::dynamic_buffer(data), "\r\n",
+                                           boost::asio::use_awaitable);
+    LOG_TRACE(LOGGER, "Received Authentication 'EXTERNAL' request");
+
+    CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+    // Client sends us their uid in hex. Check what UID the socket was made with and compare the two uids
+    ucred cred{};
+    socklen_t length{sizeof(cred)};
+    ::getsockopt(m_state->socket.native_handle(), SOL_SOCKET, SO_PEERCRED, &cred, &length);
+    std::string strCreds{std::to_string(cred.uid)};
+    std::string reply{data.begin(), data.end()};
+    std::string clientUID{reply.substr(reply.find_last_of(' ') + 1)};
+    clientUID.erase(
+        std::find_if(clientUID.rbegin(), clientUID.rend(), [](unsigned char c) { return !std::isspace(c); }).base(),
+        clientUID.end());
+    if (HexEncodeString(strCreds) != clientUID)
+    {
+      // IDs don't match! Reply with REJECTED
+      LOG_ERROR(LOGGER, "Client UID '{}' does not match the socket's UID '{}'. Rejecting connection.", clientUID,
+                HexEncodeString(strCreds));
+      co_await m_state->socket.async_send(boost::asio::buffer("REJECTED\r\n", 10), boost::asio::use_awaitable);
+    }
+    else
+    {
+      // IDs match! Reply with OK and our UID
+      LOG_DEBUG(LOGGER, "Client UID '{}' matches the socket's UID '{}'. Replying OK.", clientUID,
+                HexEncodeString(strCreds));
+      co_await m_state->socket.async_send(
+          boost::asio::buffer(std::format("OK {}\r\n", HexEncodeString(std::to_string(::getuid())))),
+          boost::asio::use_awaitable);
+    }
+
+    // And finally, our client will send a final `BEGIN\r\n` message to let us know we are ready to start the connection
+    data.clear();
+    CXX_BUS_EXIT_IF_EXPIRED(weakThis);
+    co_await boost::asio::async_read_until(m_state->socket, boost::asio::dynamic_buffer(data), "\r\n",
+                                           boost::asio::use_awaitable);
+
+    LOG_TRACE(LOGGER, "Got 'BEGIN' message. Authentication completed");
+
+    co_return;
+  }
+
+  template <bool SingleThreaded>
   boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::Connect(
-      BusType busType, std::optional<DBusWellKnownName> wellKnownNameToRequest)
+      std::optional<BusType> busType, std::optional<DBusWellKnownName> wellKnownNameToRequest,
+      std::optional<std::string> address)
   {
     LOG_TRACE(LOGGER, "Starting connection coroutine");
     std::weak_ptr<DBusConnectionImpl> weakThis{this->shared_from_this()};
@@ -420,24 +609,38 @@ namespace cxxbus
 
     std::shared_ptr<InternalState> state = m_state;
 
-    // Connect to DBus daemon
-    if (busType == BusType::SESSION)
+    if (address.has_value())
     {
-      boost::asio::local::stream_protocol::endpoint endpoint{ParseDBusAddress(busType)};
-      LOG_TRACE(LOGGER, "CONNECTING to {}", ParseDBusAddress(busType));
-      co_await state->socket.async_connect(endpoint, boost::asio::as_tuple(boost::asio::use_awaitable));
-      LOG_TRACE(LOGGER, "Connected to DBus Session bus");
+      co_await state->socket.async_connect(*address, boost::asio::as_tuple(boost::asio::use_awaitable));
     }
     else
     {
-      std::string address = ParseDBusAddress(busType);
-      if (address.empty())
+      if (!busType.has_value())
       {
-        address = "/var/run/dbus/system_bus_socket";
+        LOG_ERROR(LOGGER, "DBusConnection::Create() must be provided with a BusType if no address is given");
+        throw std::runtime_error{"No BusType or address were provided to DBusConnection::Create()"};
       }
-      boost::asio::local::stream_protocol::endpoint endpoint{address};
-      co_await state->socket.async_connect(endpoint, boost::asio::as_tuple(boost::asio::use_awaitable));
-      LOG_TRACE(LOGGER, "Connected to DBus System bus");
+
+      // Connect to DBus daemon
+      if (busType == BusType::SESSION)
+      {
+        boost::asio::local::stream_protocol::endpoint endpoint{ParseDBusAddress(*busType)};
+        LOG_TRACE(LOGGER, "Connecting to {}", ParseDBusAddress(*busType));
+        co_await state->socket.async_connect(endpoint, boost::asio::as_tuple(boost::asio::use_awaitable));
+        LOG_TRACE(LOGGER, "Connected to DBus Session bus");
+      }
+      else
+      {
+        std::string systemBusAddress = ParseDBusAddress(*busType);
+        if (systemBusAddress.empty())
+        {
+          systemBusAddress = "/var/run/dbus/system_bus_socket";
+        }
+        boost::asio::local::stream_protocol::endpoint endpoint{systemBusAddress};
+        LOG_TRACE(LOGGER, "Connecting to {}", systemBusAddress);
+        co_await state->socket.async_connect(endpoint, boost::asio::as_tuple(boost::asio::use_awaitable));
+        LOG_TRACE(LOGGER, "Connected to DBus System bus");
+      }
     }
 
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
@@ -454,16 +657,19 @@ namespace cxxbus
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
 
     // Get our unique bus name
-    std::optional<IncomingDBusMessage> reply =
-        co_await SendMessageInternal(std::move(DBusMessage::Method("Hello", ObjectPath{"/org/freedesktop/DBus"})
-                                                   .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
-                                                   .Destination("org.freedesktop.DBus")));
-    if (reply.has_value())
+    if (busType.has_value())
     {
-      m_state->uniqueConnection = DBusUniqueConnectionName(reply->Get<std::string>());
-    }
+      std::optional<IncomingDBusMessage> reply =
+          co_await SendMessageInternal(std::move(DBusMessage::Method("Hello", ObjectPath{"/org/freedesktop/DBus"})
+                                                     .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
+                                                     .Destination("org.freedesktop.DBus")));
+      if (reply.has_value())
+      {
+        m_state->uniqueConnection = DBusUniqueConnectionName(reply->Get<std::string>());
+      }
 
-    LOG_INFO(LOGGER, "Unique Connection ID: {}", m_state->uniqueConnection->GetName());
+      LOG_INFO(LOGGER, "Unique Connection ID: {}", m_state->uniqueConnection->GetName());
+    }
 
     LOG_TRACE(LOGGER, "Connection handshake completed.");
 
@@ -473,6 +679,12 @@ namespace cxxbus
     if (m_state->nrOfWaiters > 0)
     {
       co_await m_state->connectionCompleted.async_send(boost::system::error_code{}, boost::asio::use_awaitable);
+    }
+
+    // We don't want to request names or look out for them if we're doing P2P
+    if (!busType.has_value())
+    {
+      co_return;
     }
 
     LOG_TRACE(LOGGER, "Subscribing to NameOwnerChanged signal");
@@ -733,7 +945,7 @@ namespace cxxbus
 
     // 5th, wait for the reply to be sent back to us from the ReadLoop() coroutine
     IncomingDBusMessage reply = co_await channel->async_receive(boost::asio::use_awaitable);
-    LOG_DEBUG(LOGGER, "Got a reply for '{}'", reply.GetHeader().GetReplySerial().value());
+    LOG_TRACE(LOGGER, "Got a reply for '{}'", reply.GetHeader().GetReplySerial().value());
     if (!newChannelUsed) [[likely]]
     {
       channInfo.ready = true;
@@ -1438,20 +1650,19 @@ namespace cxxbus
           break;
         }
 
-        if (ex.code().category().name() == std::string{"asio.channel"} && ex.code().value() == 1)
+        if ((ex.code().category().name() == std::string{"asio.channel"} && ex.code().value() == 1) ||
+            (ex.code().category().name() == std::string{"system"} && ex.code().value() == 125) ||
+            (ex.code().category().name() == std::string{"asio.misc"} && ex.code().value() == 2))
         {
           // Channel closed, exit the loop
-          break;
-        }
-        else if (ex.code().category().name() == std::string{"system"} && ex.code().value() == 125)
-        {
           // Operation cancelled. Exit the loop
-          break;
+          // EOF. Exit the loop
+        }
+        else
+        {
+          LOG_ERROR(LOGGER, "Read loop lost connection to dbus-daemon: {}", ex.what());
         }
 
-        // Any other socket error (e.g. EOF, connection reset, broken pipe) means the connection to the dbus-daemon was
-        // lost unexpectedly. Report it and handle the connection loss.
-        LOG_ERROR(LOGGER, "Read loop lost connection to dbus-daemon: {}", ex.what());
         boost::asio::co_spawn(state->activeContext, HandleConnectionLost(), boost::asio::detached);
         break;
       }

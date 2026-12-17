@@ -46,6 +46,8 @@ namespace cxxbus
   bool AreDBusTypeCodeBracketsEven(std::string const& str);
   uint8_t GetAlignmentOfSignature(char const signature);
   std::string ParseDBusAddress(BusType busType);
+  bool IsAddressListenable(std::string const& address);
+  bool IsAddressConnectable(std::string const& address);
   std::string HexEncodeString(std::string const& str);
 
   template <size_t N>
