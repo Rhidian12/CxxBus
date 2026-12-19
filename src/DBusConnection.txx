@@ -407,6 +407,9 @@ namespace cxxbus
   template <bool SingleThreaded>
   boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::HandleConnectionLost()
   {
+    std::weak_ptr<DBusConnectionImpl> weakThis{this->shared_from_this()};
+    CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+
     if (m_state->shouldQuit)
     {
       co_return;
@@ -416,11 +419,15 @@ namespace cxxbus
     m_state->connectionReady = false;
 
     co_await Close(DONT_HOP);
+
+    CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+
     boost::asio::co_spawn(
         m_userIOContext,
-        [this]() -> boost::asio::awaitable<void>
+        [weakThis]() -> boost::asio::awaitable<void>
         {
-          m_state->onDisconnected();
+          CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+          weakThis.lock()->m_state->onDisconnected();
           co_return;
         },
         boost::asio::detached);
