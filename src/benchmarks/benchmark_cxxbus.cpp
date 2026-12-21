@@ -192,8 +192,38 @@ static void CxxBus_NestedStructMessage(benchmark::State& state)
   ioContext.run();
 }
 
+static void CxxBus_EmptyMessageP2P(benchmark::State& state)
+{
+  boost::asio::io_context ioContext{1};
+  auto work = [&ioContext, &state]() -> boost::asio::awaitable<void>
+  {
+    auto server{cxxbus::DBusConnection::Listen(ioContext, "/tmp")};
+
+    auto clientConn = co_await cxxbus::DBusConnection::ConnectP2P(ioContext, server->GetEndpoint());
+    auto serverConn = co_await server->WaitOnConnection();
+
+    co_await serverConn->RegisterObjectPathHandler(
+        OBJECT_PATH, [serverConn](cxxbus::IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+        { co_return co_await serverConn->SendMessageNoReply(cxxbus::DBusMessage::Reply(msg)); });
+
+    for (auto _ : state)
+    {
+      co_await clientConn->SendMessage(
+          cxxbus::DBusMessage::Method(METHOD_NAME, OBJECT_PATH).Destination(WELL_KNOWN_NAME.GetName()));
+    }
+
+    co_await serverConn->Close();
+    co_await clientConn->Close();
+  };
+
+  boost::asio::co_spawn(ioContext, work(), boost::asio::detached);
+
+  ioContext.run();
+}
+
 BENCHMARK(CxxBus_EmptyMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(CxxBus_StringMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(CxxBus_BigStringMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(CxxBus_StructMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(CxxBus_NestedStructMessage)->UseRealTime()->MeasureProcessCPUTime();
+BENCHMARK(CxxBus_EmptyMessageP2P)->UseRealTime()->MeasureProcessCPUTime();

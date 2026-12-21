@@ -13,8 +13,7 @@ using namespace cxxbus;
 
 static void BM_Message(benchmark::State& state)
 {
-  DBusMessage message =
-      DBusMessage::Method("Foo").Path(ObjectPath{"/com/dbus/CxxTest"}).Destination("com.dbus.cxxtest");
+  DBusMessage message = DBusMessage::Method("Foo", ObjectPath{"/com/dbus/CxxTest"}).Destination("com.dbus.cxxtest");
   auto rawMessage = message.Serialize(0);
 
   for (auto _ : state)
@@ -29,6 +28,10 @@ static void BM_Message(benchmark::State& state)
 
     uint32_t remainingSizeToRead{FIRST_HEADER_PART_SIZE + headerFieldArrLength};
     uint32_t nrOfPaddingBytes = AddPaddingToSize(remainingSizeToRead, DBUS_MESSAGE_BODY_ALIGNMENT);
+
+    MessageBuffer fullMessage{new byte[rawMessage.size()]{},
+                              MessageBufferDeleter{MessageBufferDeleter::NotPartOfPoolTag}};
+    std::memcpy(fullMessage.get(), rawMessage.data(), rawMessage.size());
 
     IncomingDBusMessage incomingMessage{
         DBusMessageHeader{std::span<byte const>{rawMessage.begin(),

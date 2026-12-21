@@ -176,8 +176,43 @@ static void SDBus_NestedStructMessage(benchmark::State& state)
   serverConn->releaseName(sdbus::ServiceName{"org.cxxbus.test"});
 }
 
+static void SDBus_EmptyMessageP2P(benchmark::State& state)
+{
+  int fds[2]{};
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds) < 0)
+  {
+    state.SkipWithError(std::strerror(errno));
+    return;
+  }
+
+  auto clientFuture = std::async(std::launch::async, [fd = fds[1]] { return sdbus::createDirectBusConnection(fd); });
+
+  auto serverConn = sdbus::createServerBus(fds[0]);
+  auto obj = sdbus::createObject(*serverConn, OBJECT_PATH);
+
+  obj
+      ->addVTable(sdbus::MethodVTableItem{
+          METHOD_NAME, sdbus::Signature{""}, {}, {}, {}, [](sdbus::MethodCall call) { call.createReply().send(); }, {}})
+      .forInterface(INTERFACE_NAME);
+
+  serverConn->enterEventLoopAsync();
+
+  auto clientConn = clientFuture.get();
+  // auto clientConn = sdbus::createDirectBusConnection(fds[1]);
+  auto proxy = sdbus::createProxy(*clientConn, sdbus::ServiceName{""}, OBJECT_PATH);
+
+  for (auto _ : state)
+  {
+    auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
+    proxy->callMethod(method);
+  }
+
+  serverConn->leaveEventLoop();
+}
+
 BENCHMARK(SDBus_EmptyMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(SDBus_StringMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(SDBus_BigStringMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(SDBus_StructMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(SDBus_NestedStructMessage)->UseRealTime()->MeasureProcessCPUTime();
+BENCHMARK(SDBus_EmptyMessageP2P)->UseRealTime()->MeasureProcessCPUTime();

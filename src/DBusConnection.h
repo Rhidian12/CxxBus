@@ -102,11 +102,21 @@ namespace cxxbus
     ALREADY_OWNER = 0x04
   };
 
+  class InvalidAddressError : public std::runtime_error
+  {
+   public:
+    using std::runtime_error::runtime_error;
+  };
+
+  template <bool>
+  class DBusServer;
+
   template <bool SingleThreaded /* = true */>
   class DBusConnectionImpl : public std::enable_shared_from_this<DBusConnectionImpl<SingleThreaded>>
   {
    private:
     friend class DBusNameCache<SingleThreaded>;
+    friend class DBusServer<SingleThreaded>;
 
    public:
     struct MatchRuleInfo
@@ -178,7 +188,11 @@ namespace cxxbus
 
    private:
     boost::asio::awaitable<void> AuthenticateDBusConnectionImpl();
-    boost::asio::awaitable<void> Connect(BusType busType, std::optional<DBusWellKnownName> wellKnownNameToRequest);
+    boost::asio::awaitable<void> ReceiveDBusAuthImpl();
+    boost::asio::awaitable<void> Connect(std::optional<BusType> busType,
+                                         std::optional<DBusWellKnownName> wellKnownNameToRequest,
+                                         std::optional<std::string> address);
+    boost::asio::awaitable<void> SetupServer();
     boost::asio::awaitable<void> SendLoop();
     boost::asio::awaitable<void> ReadLoop();
     boost::asio::awaitable<void> HandleReadMessage(IncomingDBusMessage message);
@@ -190,6 +204,10 @@ namespace cxxbus
 
    private:
     DBusConnectionImpl(boost::asio::io_context& ioService);
+    DBusConnectionImpl(boost::asio::io_context& ioService, boost::asio::local::stream_protocol::socket socket);
+
+    static boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>> CreateServer(
+        boost::asio::io_context& ioContext, boost::asio::local::stream_protocol::socket socket);
 
     // Does not wait for the connection to be ready -> Can be used internally to set up the connection.
     // Prefer 'SendMessage()' whenever possible
@@ -225,14 +243,38 @@ namespace cxxbus
     boost::asio::awaitable<void> Close();
     void CloseSync();
 
+    // Creates a DBus Connection to the dbus-daemon on either the Session Bus or the System Bus.
+    // if `wellKnownName` is provided the connection will automatically request that name from the dbus-daemon
+    // after connecting.
+    // The environment variables 'DBUS_SESSION_BUS_ADDRESS' or 'DBUS_SYSTEM_BUS_ADDRESS' are read out depending on the
+    // provided `busType` parameter AND whether or not the `address` parameter is set or not. If set, that address must
+    // be *connectable* and will be used.
+    // If the read out address is not *connectable*
+    // (https://dbus.freedesktop.org/doc/dbus-specification.html#addresses:~:text=test2-,Some,address%2E,-Some)
+    // an exception will be thrown and no connection will be made.
     static boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl>> Create(
-        boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType);
+        boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType,
+        std::optional<std::string> address = std::nullopt);
     static std::shared_ptr<DBusConnectionImpl> CreateDetached(
         boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName,
-        std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType);
+        std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType,
+        std::optional<std::string> address = std::nullopt);
     static std::shared_ptr<DBusConnectionImpl> CreateSync(boost::asio::io_context& ioService,
                                                           std::optional<DBusWellKnownName> wellKnownName,
-                                                          BusType busType);
+                                                          BusType busType,
+                                                          std::optional<std::string> address = std::nullopt);
+
+    // Start a DBus P2P (peer-to-peer) server on the provided *listenable* address.
+    // A unix socket will be spawned on the provided address on which a client can connect.
+    // The
+    // (https://dbus.freedesktop.org/doc/dbus-specification.html#addresses:~:text=address%2E-,Some,number%29%2E)
+    static std::unique_ptr<DBusServer<SingleThreaded>> Listen(boost::asio::io_context& ioContext,
+                                                              std::string const& directory);
+
+    // Connect to a DBus P2P (peer-to-peer) server on the provided *connectable* address.
+    // (https://dbus.freedesktop.org/doc/dbus-specification.html#addresses:~:text=test2-,Some,address%2E,-Some)
+    static boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl>> ConnectP2P(boost::asio::io_context& ioService,
+                                                                                  std::string address);
 
     // Receive messages on a specific object path
     boost::asio::awaitable<void> RegisterObjectPathHandler(
