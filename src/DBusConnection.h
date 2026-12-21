@@ -108,6 +108,7 @@ namespace cxxbus
     using std::runtime_error::runtime_error;
   };
 
+  template <bool>
   class DBusServer;
 
   template <bool SingleThreaded /* = true */>
@@ -115,7 +116,7 @@ namespace cxxbus
   {
    private:
     friend class DBusNameCache<SingleThreaded>;
-    friend class DBusServer;
+    friend class DBusServer<SingleThreaded>;
 
    public:
     struct MatchRuleInfo
@@ -267,7 +268,8 @@ namespace cxxbus
     // A unix socket will be spawned on the provided address on which a client can connect.
     // The
     // (https://dbus.freedesktop.org/doc/dbus-specification.html#addresses:~:text=address%2E-,Some,number%29%2E)
-    static std::unique_ptr<DBusServer> Listen(boost::asio::io_context& ioContext, std::string const& directory);
+    static std::unique_ptr<DBusServer<SingleThreaded>> Listen(boost::asio::io_context& ioContext,
+                                                              std::string const& directory);
 
     // Connect to a DBus P2P (peer-to-peer) server on the provided *connectable* address.
     // (https://dbus.freedesktop.org/doc/dbus-specification.html#addresses:~:text=test2-,Some,address%2E,-Some)

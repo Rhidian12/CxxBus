@@ -1309,7 +1309,7 @@ TYPED_TEST(DBusConnectionTestSuite, TestListen)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    std::unique_ptr<DBusServer> server{TypeParam::Listen(this->ioService, "/tmp")};
+    auto server{TypeParam::Listen(this->ioService, "/tmp")};
     EXPECT_EQ(server->GetEndpoint(), "/tmp/cxxbus-socket-1");
 
     LOG_INFO(LOGGER, "Creating DBus Connection via specific address");

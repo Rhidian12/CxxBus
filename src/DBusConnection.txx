@@ -208,8 +208,8 @@ namespace cxxbus
   }
 
   template <bool SingleThreaded>
-  std::unique_ptr<DBusServer> DBusConnectionImpl<SingleThreaded>::Listen(boost::asio::io_context& ioContext,
-                                                                         std::string const& directory)
+  std::unique_ptr<DBusServer<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::Listen(
+      boost::asio::io_context& ioContext, std::string const& directory)
   {
     if (!IsAddressListenable(directory))
     {
@@ -218,7 +218,7 @@ namespace cxxbus
     }
 
     // DBusServer sets up an acceptor in its constructor which will be listening to connections
-    return std::make_unique<DBusServer>(ioContext, directory);
+    return std::make_unique<DBusServer<SingleThreaded>>(ioContext, directory);
   }
 
   template <bool SingleThreaded>

@@ -25,24 +25,26 @@
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
+#include <filesystem>
 #include <string>
-#include <variant>
 #include <vector>
+
+#include "DBusConnection.h"
+#include "Log.h"
 
 namespace cxxbus
 {
   template <bool>
   class DBusConnectionImpl;
 
-  // TODO: Make this also templated like DBusConnection
+  template <bool SingleThreaded>
   class DBusServer
   {
    public:
     struct State
     {
       std::string address;
-      std::vector<std::variant<std::shared_ptr<DBusConnectionImpl<true>>, std::shared_ptr<DBusConnectionImpl<false>>>>
-          connections;
+      std::vector<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>> connections;
     };
 
    private:
@@ -51,6 +53,7 @@ namespace cxxbus
    private:
     boost::asio::awaitable<void> AcceptLoop(std::shared_ptr<DBusServer::State> state,
                                             boost::asio::io_context& ioContext);
+    std::string GenerateRandomFile(std::string const& address);
 
    public:
     DBusServer(boost::asio::io_context& ioContext, std::string const& address);
@@ -60,4 +63,79 @@ namespace cxxbus
 
     std::string const& GetEndpoint() const;
   };
+
+  template <bool SingleThreaded>
+  DBusServer<SingleThreaded>::DBusServer(boost::asio::io_context& ioContext, std::string const& address)
+    : m_state{std::make_shared<DBusServer::State>()}
+  {
+    m_state->address = GenerateRandomFile(address);
+
+    boost::asio::co_spawn(ioContext, AcceptLoop(m_state, ioContext),
+                          [](std::exception_ptr p)
+                          {
+                            if (!p) return;
+
+                            try
+                            {
+                              std::rethrow_exception(p);
+                            }
+                            catch (std::exception const& e)
+                            {
+                              LOG_ERROR(LOGGER, "Error while accepting connection: {}", e.what());
+                            }
+                          });
+  }
+
+  template <bool SingleThreaded>
+  DBusServer<SingleThreaded>::~DBusServer()
+  {
+    std::filesystem::remove(m_state->address);
+  }
+
+  template <bool SingleThreaded>
+  boost::asio::awaitable<void> DBusServer<SingleThreaded>::Close()
+  {
+    for (std::shared_ptr<DBusConnectionImpl<SingleThreaded>> const& conn : m_state->connections)
+    {
+      co_await conn->Close();
+    }
+    m_state->connections.clear();
+  }
+
+  template <bool SingleThreaded>
+  std::string const& DBusServer<SingleThreaded>::GetEndpoint() const
+  {
+    return m_state->address;
+  }
+
+  template <bool SingleThreaded>
+  boost::asio::awaitable<void> DBusServer<SingleThreaded>::AcceptLoop(std::shared_ptr<DBusServer::State> state,
+                                                                      boost::asio::io_context& ioContext)
+  {
+    LOG_TRACE(LOGGER, "Unix Socket will be spawned at {}", state->address);
+
+    boost::asio::local::stream_protocol::endpoint endpoint{state->address};
+    boost::asio::local::stream_protocol::acceptor acceptor{ioContext, endpoint};
+
+    auto socket = co_await acceptor.async_accept(boost::asio::use_awaitable);
+
+    state->connections.push_back(
+        co_await DBusConnectionImpl<SingleThreaded>::CreateServer(ioContext, std::move(socket)));
+    co_return;
+  }
+
+  template <bool SingleThreaded>
+  std::string DBusServer<SingleThreaded>::GenerateRandomFile(std::string const& address)
+  {
+    std::filesystem::path basepath{address};
+    int index{1};
+    while (true)
+    {
+      std::filesystem::path filename{std::format("cxxbus-socket-{}", index++)};
+      if (!std::filesystem::exists(basepath / filename))
+      {
+        return basepath / filename;
+      }
+    }
+  }
 }  // namespace cxxbus
