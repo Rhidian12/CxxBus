@@ -1323,3 +1323,58 @@ TYPED_TEST(DBusConnectionTestSuite, TestListen)
     co_return;
   };
 }
+
+TYPED_TEST(DBusConnectionTestSuite, TestP2PMessaging)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    auto server{TypeParam::Listen(this->ioService, "/tmp")};
+
+    this->conn = co_await TypeParam::ConnectP2P(this->ioService, server->GetEndpoint());
+    auto serverConn = co_await server->WaitOnConnection();
+
+    co_await serverConn->ReceiveIncomingMessages(
+        [serverConn](IncomingDBusMessage const& message) -> boost::asio::awaitable<MessageHandled>
+        {
+          // wtf we just got something sent SO stupid. Let's send a reply error back
+          LOG_DEBUG(LOGGER, "Connection2 received the message, returning an error");
+          co_await serverConn->SendMessageNoReply(
+              DBusMessage::Error(message, DBusErrorName{"com.you.Stupid"}, "lol you're so stupid"));
+          co_return MessageHandled::YES;
+        });
+
+    co_await serverConn->RegisterObjectPathHandler(
+        ObjectPath{"/com/dbus/CxxTest2/Method"},
+        [serverConn](IncomingDBusMessage const& message) -> boost::asio::awaitable<void>
+        {
+          LOG_TRACE(LOGGER, "Connection2 received the Method call. Returning a reply");
+          co_await serverConn->SendMessageNoReply(DBusMessage::Reply(message).Parameter(
+              MultipleCompleteTypes<std::string, uint32_t>{"Hello from connection2", 42}));
+        });
+
+    LOG_DEBUG(LOGGER, "Sending a message from connection1 to connection2");
+    EXPECT_THROW(co_await this->conn->SendMessage(
+                     DBusMessage::Method("Wow", ObjectPath{"/com/dbus/CxxTest2"}).Destination("com.dbus.CxxTest2")),
+                 DBusError);
+    try
+    {
+      co_await this->conn->SendMessage(
+          DBusMessage::Method("Wow", ObjectPath{"/com/dbus/CxxTest2"}).Destination("com.dbus.CxxTest2"));
+    }
+    catch (DBusError const& ex)
+    {
+      EXPECT_EQ(ex.GetErrorName(), "com.you.Stupid");
+      EXPECT_EQ(ex.GetErrorReason(), "lol you're so stupid");
+    }
+
+    LOG_DEBUG(LOGGER, "Sending a final message from connection1 to connection2");
+    EXPECT_EQ(
+        ((co_await this->conn->SendMessage(
+              DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"}).Destination("com.dbus.CxxTest2")))
+             .template Get<MultipleCompleteTypes<std::string, uint32_t>>()),
+        (MultipleCompleteTypes<std::string, uint32_t>{"Hello from connection2", 42}));
+
+    co_await server->Close();
+    co_return;
+  };
+}
