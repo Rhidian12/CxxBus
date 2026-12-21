@@ -200,6 +200,8 @@ namespace cxxbus
     LOG_DEBUG(LOGGER, "Ready to receive DBus Authentication flow");
     co_await conn->ReceiveDBusAuthImpl();
 
+    conn->m_state->connectionReady = true;
+
     // Now that we're authenticated we must start the read loop
     LOG_DEBUG(LOGGER, "Starting Server's ReadLoop");
     boost::asio::co_spawn(conn->m_state->activeContext, conn->ReadLoop(), boost::asio::detached);
