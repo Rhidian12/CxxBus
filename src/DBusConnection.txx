@@ -277,6 +277,7 @@ namespace cxxbus
         .matchRules = {},
         .nameCache = std::make_shared<DBusNameCache<SingleThreaded>>(*this),
         .objectPathHandlers = {},
+        .messageConsumer = boost::asio::experimental::channel<void(boost::system::error_code)>{activeContext, 10},
         .mutex = {},
         .workGuard = nullptr,
         .ioThread = nullptr,
@@ -337,6 +338,7 @@ namespace cxxbus
         .matchRules = {},
         .nameCache = std::make_shared<DBusNameCache<SingleThreaded>>(*this),
         .objectPathHandlers = {},
+        .messageConsumer = boost::asio::experimental::channel<void(boost::system::error_code)>{activeContext, 10},
         .mutex = {},
         .workGuard = nullptr,
         .ioThread = nullptr,
@@ -1683,6 +1685,17 @@ namespace cxxbus
 
     LOG_TRACE(LOGGER, "Read Loop is quitting gracefully");
     state->readLoopFinished.async_send(boost::system::error_code{}, boost::asio::detached);
+  }
+
+  template <bool SingleThreaded>
+  boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::ConsumeMessages()
+  {
+    std::weak_ptr<DBusConnectionImpl> weakThis{this->shared_from_this()};
+    CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+
+    while (!m_state->shouldQuit)
+    {
+    }
   }
 
   inline constexpr WellKnownNameFlag operator|(WellKnownNameFlag a, WellKnownNameFlag b) noexcept

@@ -170,6 +170,7 @@ namespace cxxbus
       std::unordered_map<std::string,
                          std::vector<std::function<boost::asio::awaitable<void>(IncomingDBusMessage const&)>>>
           objectPathHandlers;
+      boost::asio::experimental::channel<void(boost::system::error_code, IncomingDBusMessage)> messageProducer;
 
       // Thread Info
       std::mutex mutex;
@@ -201,6 +202,8 @@ namespace cxxbus
     void CloseDataSync();
 
     boost::asio::awaitable<void> HandleConnectionLost();
+
+    boost::asio::awaitable<void> ConsumeMessages();
 
    private:
     DBusConnectionImpl(boost::asio::io_context& ioService);
