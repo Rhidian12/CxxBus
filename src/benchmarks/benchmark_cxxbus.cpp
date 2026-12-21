@@ -226,4 +226,4 @@ BENCHMARK(CxxBus_StringMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(CxxBus_BigStringMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(CxxBus_StructMessage)->UseRealTime()->MeasureProcessCPUTime();
 BENCHMARK(CxxBus_NestedStructMessage)->UseRealTime()->MeasureProcessCPUTime();
-BENCHMARK(CxxBus_EmptyMessageP2P);
+BENCHMARK(CxxBus_EmptyMessageP2P)->UseRealTime()->MeasureProcessCPUTime();
