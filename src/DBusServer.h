@@ -25,7 +25,11 @@
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/local/stream_protocol.hpp>
+#include <boost/asio/use_awaitable.hpp>
+#include <boost/system/detail/error_code.hpp>
 #include <filesystem>
+#include <functional>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -43,8 +47,20 @@ namespace cxxbus
    public:
     struct State
     {
+      State(boost::asio::io_context& ioContext)
+        : address{}
+        , connections{}
+        , onConnected{}
+        , connectedChannel{ioContext, 10}
+      {
+      }
+
       std::string address;
       std::vector<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>> connections;
+      std::function<void(std::shared_ptr<DBusConnectionImpl<SingleThreaded>> conn)> onConnected;
+      boost::asio::experimental::channel<void(boost::system::error_code,
+                                              std::shared_ptr<DBusConnectionImpl<SingleThreaded>>)>
+          connectedChannel;
     };
 
    private:
@@ -61,12 +77,15 @@ namespace cxxbus
 
     boost::asio::awaitable<void> Close();
 
+    void SetOnConnected(std::function<void(std::shared_ptr<DBusConnectionImpl<SingleThreaded>>)> func);
+    boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>> WaitOnConnection();
+
     std::string const& GetEndpoint() const;
   };
 
   template <bool SingleThreaded>
   DBusServer<SingleThreaded>::DBusServer(boost::asio::io_context& ioContext, std::string const& address)
-    : m_state{std::make_shared<DBusServer::State>()}
+    : m_state{std::make_shared<DBusServer::State>(ioContext)}
   {
     m_state->address = GenerateRandomFile(address);
 
@@ -121,7 +140,28 @@ namespace cxxbus
 
     state->connections.push_back(
         co_await DBusConnectionImpl<SingleThreaded>::CreateServer(ioContext, std::move(socket)));
+    if (state->onConnected)
+    {
+      state->onConnected(state->connections.back());
+    }
+    co_await state->connectedChannel.async_send(boost::system::error_code{}, state->connections.back(),
+                                                boost::asio::use_awaitable);
+
     co_return;
+  }
+
+  template <bool SingleThreaded>
+  void DBusServer<SingleThreaded>::SetOnConnected(
+      std::function<void(std::shared_ptr<DBusConnectionImpl<SingleThreaded>>)> func)
+  {
+    m_state->onConnected = std::move(func);
+  }
+
+  template <bool SingleThreaded>
+  boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>>
+  DBusServer<SingleThreaded>::WaitOnConnection()
+  {
+    co_return co_await m_state->connectedChannel.async_receive(boost::asio::use_awaitable);
   }
 
   template <bool SingleThreaded>
