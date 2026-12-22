@@ -1736,7 +1736,8 @@ namespace cxxbus
         }
         else
         {
-          boost::asio::co_spawn(state->activeContext, HandleReadMessage(std::move(msg)), boost::asio::detached);
+          co_await HandleReadMessage(std::move(msg));
+          // boost::asio::co_spawn(state->activeContext, HandleReadMessage(std::move(msg)), boost::asio::detached);
         }
       }
     }

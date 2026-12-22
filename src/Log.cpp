@@ -64,7 +64,6 @@ namespace cxxbus
   void Logger::LogImpl(LogLevel wantedLogLevel, std::string_view message) const
   {
     if (wantedLogLevel != LogLevel::FATAL && logLevel > wantedLogLevel) return;
-    std::cout << (int)wantedLogLevel << " vs " << (int)logLevel << "\n";
     std::cout << std::format("{}[{}]{} {}", GetLogColour(wantedLogLevel), magic_enum::enum_name(wantedLogLevel), RESET,
                              message)
               << std::endl;
