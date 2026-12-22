@@ -197,6 +197,7 @@ namespace cxxbus
     boost::asio::awaitable<void> SendLoop();
     boost::asio::awaitable<void> ReadLoop();
     boost::asio::awaitable<void> HandleReadMessage(IncomingDBusMessage message);
+    boost::asio::awaitable<void> HandleReply(IncomingDBusMessage message);
 
     boost::asio::awaitable<void> CloseData();
     void CloseDataSync();

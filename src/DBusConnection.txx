@@ -277,7 +277,8 @@ namespace cxxbus
         .matchRules = {},
         .nameCache = std::make_shared<DBusNameCache<SingleThreaded>>(*this),
         .objectPathHandlers = {},
-        .messageConsumer = boost::asio::experimental::channel<void(boost::system::error_code)>{activeContext, 10},
+        .messageProducer =
+            boost::asio::experimental::channel<void(boost::system::error_code, IncomingDBusMessage)>{activeContext, 10},
         .mutex = {},
         .workGuard = nullptr,
         .ioThread = nullptr,
@@ -338,7 +339,8 @@ namespace cxxbus
         .matchRules = {},
         .nameCache = std::make_shared<DBusNameCache<SingleThreaded>>(*this),
         .objectPathHandlers = {},
-        .messageConsumer = boost::asio::experimental::channel<void(boost::system::error_code)>{activeContext, 10},
+        .messageProducer =
+            boost::asio::experimental::channel<void(boost::system::error_code, IncomingDBusMessage)>{activeContext, 10},
         .mutex = {},
         .workGuard = nullptr,
         .ioThread = nullptr,
@@ -386,6 +388,8 @@ namespace cxxbus
     m_state->shouldQuit = true;
 
     m_state->connectionReady = false;
+    m_state->messageProducer.close();
+
     LOG_TRACE(LOGGER, "Closing socket");
     if (m_state->socket.is_open())
     {
@@ -504,6 +508,7 @@ namespace cxxbus
     {
       return;
     }
+
     LOG_TRACE(LOGGER, "Synchronously closing the connection");
     WaitOnAsyncWork<void>(*m_state->strand, [this]() { return CloseImpl(); });
 
@@ -667,6 +672,8 @@ namespace cxxbus
 
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
 
+    m_state->connectionReady = true;
+
     // Get our unique bus name
     if (busType.has_value())
     {
@@ -686,7 +693,6 @@ namespace cxxbus
 
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
 
-    m_state->connectionReady = true;
     if (m_state->nrOfWaiters > 0)
     {
       co_await m_state->connectionCompleted.async_send(boost::system::error_code{}, boost::asio::use_awaitable);
@@ -716,189 +722,202 @@ namespace cxxbus
     std::shared_ptr<InternalState> state = m_state;
     DBusMessageHeader const& messageHeader = message.GetHeader();
 
-    // We're dealing with a reply from a previously sent message
-    if (messageHeader.GetReplySerial().has_value())
-    {
-      uint32_t const replySerial{messageHeader.GetReplySerial().value()};
-      LOG_TRACE(LOGGER, "Received reply to message with serial '{}'. Reply: '{}'", replySerial, message.GetInfo());
+    LOG_TRACE(LOGGER, "Received incoming message '{}'", message.GetInfo());
 
-      // This can only be set to 'true' if we didn't send a message with this serial first
-      // which should be impossible
-      if (ChannelInfo& channInfo{state->replyChannels[replySerial % CXXBUS_MAX_CONCURRENT_MESSAGES]};
-          channInfo.serial == replySerial && !channInfo.ready)
+    if (messageHeader.GetMessageType() == DBusMessageType::SIGNAL)
+    {
+      LOG_TRACE(LOGGER, "Incoming message is signal, checking match rules");
+
+      for (MatchRuleInfo const& info : state->matchRules)
       {
-        co_await channInfo.channel.async_send(boost::system::error_code{}, std::move(message),
-                                              boost::asio::use_awaitable);
+        if (info.rule.Matches(message,
+                              state->nameCache->GetWellKnownNames(message.GetHeader().GetSender().value_or(""))))
+        {
+          LOG_TRACE(LOGGER, "Rule '{}' matched incoming signal", info.rule.GetRule());
+          boost::asio::io_context& ioContext{info.executeOnUserContext ? m_userIOContext : *m_state->ioContext};
+          auto invokeSignalHandlers = []<typename TMsg>(MatchRuleInfo info,
+                                                        TMsg message) -> boost::asio::awaitable<void>
+          {
+            for (std::function<boost::asio::awaitable<void>(IncomingDBusMessage const&)> const& cb : info.callback)
+            {
+              co_await cb(message);
+            }
+            co_return;
+          };
+
+          if (!info.callback.empty())
+          {
+            // In `SingleThreaded` mode we're guaranteed to always run everything on the `m_userIOContext` so just
+            // invoke our signal handlers
+            co_await invokeSignalHandlers(info, std::cref(message));
+            // if constexpr (SingleThreaded)
+            // {
+            //   co_await invokeSignalHandlers(info, std::cref(message));
+            // }
+            // else
+            // {
+            //   // We check the activeContext with the asked ioContext here because user signal handlers run on
+            //   // `m_userIOContext` while the DBusNameCache wants things to run on our internal thread
+            //   if (state->activeContext == ioContext.get_executor())
+            //   {
+            //     co_await invokeSignalHandlers(info, std::cref(message));
+            //   }
+            //   else
+            //   {
+            //     boost::asio::co_spawn(ioContext, invokeSignalHandlers(info, message.DeepCopy()),
+            //     boost::asio::detached);
+            //   }
+            // }
+          }
+        }
       }
-      else if (auto it = state->fallbackReplyChannels.find(replySerial); it != state->fallbackReplyChannels.end())
+
+      co_return;
+    }
+
+    for (auto const& [_, filter] : state->messageFilters)
+    {
+      if (co_await filter(message) == MessageHandled::YES)
       {
-        co_await it->second->async_send({}, std::move(message), boost::asio::use_awaitable);
-      }
-      else
-      {
-        // It should not be possible to get a reply to a message we don't know
-        LOG_FATAL(LOGGER,
-                  "Received a reply with serial '{}' but we do not have the serial of "
-                  "the original message",
-                  replySerial);
-        throw InternalError{"Internal error: Receiving reply to a message, but the serial is unknown to us"};
+        co_return;
       }
     }
-    // Simply an incoming message
+
+    std::string const path =
+        messageHeader.GetObjectPath().transform([](ObjectPath const& path) { return path.GetPath(); }).value_or("");
+
+    if (state->objectPathHandlers.contains(path))
+    {
+      LOG_TRACE(LOGGER, "Message's ObjectPath matches a handler");
+
+      auto invokeObjectPathHandlers = [](std::shared_ptr<InternalState> state, IncomingDBusMessage message,
+                                         ObjectPath path) -> boost::asio::awaitable<void>
+      {
+        for (auto const& [handlerPath, handlers] : state->objectPathHandlers)
+        {
+          if (handlerPath == path)
+          {
+            for (std::function<boost::asio::awaitable<void>(IncomingDBusMessage const&)> const& handler : handlers)
+            {
+              co_await handler(message);
+            }
+          }
+        }
+      };
+
+      LOG_TRACE(LOGGER, "Invoking ObjectPath handler");
+      co_await invokeObjectPathHandlers(std::move(state), std::move(message), std::move(path));
+      // if constexpr (SingleThreaded)
+      // {
+      //   // In `SingleThreaded` mode we always run on `m_userIOContext` so just invoke our handlers immediately
+      //   co_await invokeObjectPathHandlers(std::move(state), std::move(message), std::move(path));
+      // }
+      // else
+      // {
+      // We always want to run them on `m_userIOContext` and we're guaranteed here to NOT be running on
+      // `m_userIOContext` so enqueue them on `m_userIOContext`
+      //   boost::asio::co_spawn(m_userIOContext,
+      //                         invokeObjectPathHandlers(std::move(state), std::move(message), std::move(path)),
+      //                         boost::asio::detached);
+      // }
+
+      co_return;
+    }
+
+    if (!state->onIncomingSignal.empty())
+    {
+      LOG_TRACE(LOGGER, "OnIncoming has subscribers, so calling those");
+      auto invokeOnIncomingHandlers = [](std::shared_ptr<InternalState> state,
+                                         IncomingDBusMessage message) -> boost::asio::awaitable<MessageHandled>
+      {
+        for (std::function<boost::asio::awaitable<MessageHandled>(IncomingDBusMessage const&)> const& signal :
+             state->onIncomingSignal)
+        {
+          if (co_await signal(message) == MessageHandled::YES)
+          {
+            co_return MessageHandled::YES;
+          }
+        }
+        co_return MessageHandled::NO;
+      };
+
+      if (co_await invokeOnIncomingHandlers(std::move(state), message.DeepCopy()) == MessageHandled::YES)
+      {
+        co_return;
+      }
+
+      // if constexpr (SingleThreaded)
+      // {
+      //   // In `SingleThreaded` mode we always run on `m_userIOContext` so just invoke our handlers immediately
+      //   if (co_await invokeOnIncomingHandlers(std::move(state), message.DeepCopy()) == MessageHandled::YES)
+      //   {
+      //     co_return;
+      //   }
+      // }
+      // else
+      // {
+      //   // We always want to run them on `m_userIOContext` and we're guaranteed here to NOT be running on
+      //   // `m_userIOContext` so enqueue them on `m_userIOContext`
+      //   boost::asio::co_spawn(m_userIOContext, invokeOnIncomingHandlers(std::move(state), message.DeepCopy()),
+      //                         [this, message = std::move(message)](std::exception_ptr, MessageHandled handled) ->
+      //                         void
+      //                         {
+      //                           if (handled == MessageHandled::NO)
+      //                           {
+      //                             // If nothing handles our message then we return an error to the sender
+      //                             boost::asio::co_spawn(
+      //                                 m_state->activeContext,
+      //                                 SendMessageNoReply(DBusMessage::Error(
+      //                                     message, DBusErrorName{"org.freedesktop.DBus.Error.UnknownMethod"},
+      //                                     "The method called is not implemented by this connection")),
+      //                                 boost::asio::detached);
+      //                           }
+      //                         });
+      //
+      //   co_return;
+      // }
+    }
+
+    // If nothing handles our message then we return an error to the sender
+    LOG_TRACE(LOGGER, "Message did not get handled. Replying with UnknownMethod error");
+    co_await SendMessageNoReply(DBusMessage::Error(message, DBusErrorName{"org.freedesktop.DBus.Error.UnknownMethod"},
+                                                   "The method called is not implemented by this connection"));
+  }
+
+  template <bool SingleThreaded>
+  boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::HandleReply(IncomingDBusMessage message)
+  {
+    std::shared_ptr<InternalState> state = m_state;
+    DBusMessageHeader const& messageHeader = message.GetHeader();
+
+    if (!messageHeader.GetReplySerial().has_value()) [[unlikely]]
+    {
+      LOG_FATAL(LOGGER, "Trying to handle a message as a reply even though it isn't one");
+    }
+
+    uint32_t const replySerial{messageHeader.GetReplySerial().value()};
+    LOG_TRACE(LOGGER, "Received reply to message with serial '{}'. Reply: '{}'", replySerial, message.GetInfo());
+
+    // This can only be set to 'true' if we didn't send a message with this serial first
+    // which should be impossible
+    if (ChannelInfo& channInfo{state->replyChannels[replySerial % CXXBUS_MAX_CONCURRENT_MESSAGES]};
+        channInfo.serial == replySerial && !channInfo.ready)
+    {
+      co_await channInfo.channel.async_send(boost::system::error_code{}, std::move(message),
+                                            boost::asio::use_awaitable);
+    }
+    else if (auto it = state->fallbackReplyChannels.find(replySerial); it != state->fallbackReplyChannels.end())
+    {
+      co_await it->second->async_send({}, std::move(message), boost::asio::use_awaitable);
+    }
     else
     {
-      LOG_TRACE(LOGGER, "Received incoming message '{}'", message.GetInfo());
-
-      if (messageHeader.GetMessageType() == DBusMessageType::SIGNAL)
-      {
-        LOG_TRACE(LOGGER, "Incoming message is signal, checking match rules");
-
-        for (MatchRuleInfo const& info : state->matchRules)
-        {
-          if (info.rule.Matches(message,
-                                state->nameCache->GetWellKnownNames(message.GetHeader().GetSender().value_or(""))))
-          {
-            LOG_TRACE(LOGGER, "Rule '{}' matched incoming signal", info.rule.GetRule());
-            boost::asio::io_context& ioContext{info.executeOnUserContext ? m_userIOContext : *m_state->ioContext};
-            auto invokeSignalHandlers = []<typename TMsg>(MatchRuleInfo info,
-                                                          TMsg message) -> boost::asio::awaitable<void>
-            {
-              for (std::function<boost::asio::awaitable<void>(IncomingDBusMessage const&)> const& cb : info.callback)
-              {
-                co_await cb(message);
-              }
-              co_return;
-            };
-
-            if (!info.callback.empty())
-            {
-              // In `SingleThreaded` mode we're guaranteed to always run everything on the `m_userIOContext` so just
-              // invoke our signal handlers
-              if constexpr (SingleThreaded)
-              {
-                co_await invokeSignalHandlers(info, std::cref(message));
-              }
-              else
-              {
-                // We check the activeContext with the asked ioContext here because user signal handlers run on
-                // `m_userIOContext` while the DBusNameCache wants things to run on our internal thread
-                if (state->activeContext == ioContext.get_executor())
-                {
-                  co_await invokeSignalHandlers(info, std::cref(message));
-                }
-                else
-                {
-                  boost::asio::co_spawn(ioContext, invokeSignalHandlers(info, message.DeepCopy()),
-                                        boost::asio::detached);
-                }
-              }
-            }
-          }
-        }
-
-        co_return;
-      }
-
-      for (auto const& [_, filter] : state->messageFilters)
-      {
-        if (co_await filter(message) == MessageHandled::YES)
-        {
-          co_return;
-        }
-      }
-
-      std::string const path =
-          messageHeader.GetObjectPath().transform([](ObjectPath const& path) { return path.GetPath(); }).value_or("");
-
-      if (state->objectPathHandlers.contains(path))
-      {
-        LOG_TRACE(LOGGER, "Message's ObjectPath matches a handler");
-
-        auto invokeObjectPathHandlers = [](std::shared_ptr<InternalState> state, IncomingDBusMessage message,
-                                           ObjectPath path) -> boost::asio::awaitable<void>
-        {
-          for (auto const& [handlerPath, handlers] : state->objectPathHandlers)
-          {
-            if (handlerPath == path)
-            {
-              for (std::function<boost::asio::awaitable<void>(IncomingDBusMessage const&)> const& handler : handlers)
-              {
-                co_await handler(message);
-              }
-            }
-          }
-        };
-
-        LOG_TRACE(LOGGER, "Invoking ObjectPath handler");
-        if constexpr (SingleThreaded)
-        {
-          // In `SingleThreaded` mode we always run on `m_userIOContext` so just invoke our handlers immediately
-          co_await invokeObjectPathHandlers(std::move(state), std::move(message), std::move(path));
-        }
-        else
-        {
-          // We always want to run them on `m_userIOContext` and we're guaranteed here to NOT be running on
-          // `m_userIOContext` so enqueue them on `m_userIOContext`
-          boost::asio::co_spawn(m_userIOContext,
-                                invokeObjectPathHandlers(std::move(state), std::move(message), std::move(path)),
-                                boost::asio::detached);
-        }
-
-        co_return;
-      }
-
-      if (!state->onIncomingSignal.empty())
-      {
-        LOG_TRACE(LOGGER, "OnIncoming has subscribers, so calling those");
-        auto invokeOnIncomingHandlers = [](std::shared_ptr<InternalState> state,
-                                           IncomingDBusMessage message) -> boost::asio::awaitable<MessageHandled>
-        {
-          for (std::function<boost::asio::awaitable<MessageHandled>(IncomingDBusMessage const&)> const& signal :
-               state->onIncomingSignal)
-          {
-            if (co_await signal(message) == MessageHandled::YES)
-            {
-              co_return MessageHandled::YES;
-            }
-          }
-          co_return MessageHandled::NO;
-        };
-
-        if constexpr (SingleThreaded)
-        {
-          // In `SingleThreaded` mode we always run on `m_userIOContext` so just invoke our handlers immediately
-          if (co_await invokeOnIncomingHandlers(std::move(state), message.DeepCopy()) == MessageHandled::YES)
-          {
-            co_return;
-          }
-        }
-        else
-        {
-          // We always want to run them on `m_userIOContext` and we're guaranteed here to NOT be running on
-          // `m_userIOContext` so enqueue them on `m_userIOContext`
-          boost::asio::co_spawn(m_userIOContext, invokeOnIncomingHandlers(std::move(state), message.DeepCopy()),
-                                [this, message = std::move(message)](std::exception_ptr, MessageHandled handled) -> void
-                                {
-                                  if (handled == MessageHandled::NO)
-                                  {
-                                    // If nothing handles our message then we return an error to the sender
-                                    boost::asio::co_spawn(
-                                        m_state->activeContext,
-                                        SendMessageNoReply(DBusMessage::Error(
-                                            message, DBusErrorName{"org.freedesktop.DBus.Error.UnknownMethod"},
-                                            "The method called is not implemented by this connection")),
-                                        boost::asio::detached);
-                                  }
-                                });
-
-          co_return;
-        }
-      }
-
-      // If nothing handles our message then we return an error to the sender
-      LOG_TRACE(LOGGER, "Message did not get handled. Replying with UnknownMethod error");
-      co_await SendMessageNoReply(DBusMessage::Error(message, DBusErrorName{"org.freedesktop.DBus.Error.UnknownMethod"},
-                                                     "The method called is not implemented by this connection"));
+      // It should not be possible to get a reply to a message we don't know
+      LOG_FATAL(LOGGER,
+                "Received a reply with serial '{}' but we do not have the serial of "
+                "the original message",
+                replySerial);
+      throw InternalError{"Internal error: Receiving reply to a message, but the serial is unknown to us"};
     }
   }
 
@@ -1621,6 +1640,8 @@ namespace cxxbus
       }
     };
 
+    boost::asio::co_spawn(m_state->activeContext, ConsumeMessages(), boost::asio::detached);
+
     std::shared_ptr<InternalState> state = m_state;
     Buffer buffer;
 
@@ -1650,7 +1671,9 @@ namespace cxxbus
                               headerFieldArrLength, buffer.currentHeader->template GetType<4>()},
             std::move(fullMessage), FIRST_HEADER_PART_SIZE + headerFieldArrLength + buffer.nrOfPaddingBytesAfterHeader};
 
-        boost::asio::co_spawn(state->activeContext, HandleReadMessage(std::move(message)), boost::asio::detached);
+        LOG_TRACE(LOGGER, "Sending received messaged to consumer");
+        co_await m_state->messageProducer.async_send(boost::system::error_code{}, std::move(message),
+                                                     boost::asio::use_awaitable);
 
         buffer.ResetBuffer();
       }
@@ -1690,12 +1713,42 @@ namespace cxxbus
   template <bool SingleThreaded>
   boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::ConsumeMessages()
   {
+    std::shared_ptr<InternalState> state = m_state;
+
     std::weak_ptr<DBusConnectionImpl> weakThis{this->shared_from_this()};
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
 
-    while (!m_state->shouldQuit)
+    try
     {
+      while (!state->shouldQuit)
+      {
+        LOG_TRACE(LOGGER, "Waiting for message to consume");
+        IncomingDBusMessage msg = co_await state->messageProducer.async_receive(boost::asio::use_awaitable);
+        LOG_TRACE(LOGGER, "Got message to consume");
+
+        // Let's fast-track replies to a message we sent to unblock our user as fast as possible
+        DBusMessageHeader const& messageHeader = msg.GetHeader();
+
+        // We're dealing with a reply from a previously sent message
+        if (messageHeader.GetReplySerial().has_value())
+        {
+          co_await HandleReply(std::move(msg));
+        }
+        else
+        {
+          boost::asio::co_spawn(state->activeContext, HandleReadMessage(std::move(msg)), boost::asio::detached);
+        }
+      }
     }
+    catch (boost::system::system_error const&)
+    {
+      if (!state->shouldQuit)
+      {
+        throw;
+      }
+    }
+
+    LOG_INFO(LOGGER, "CONSUMER ENDED");
   }
 
   inline constexpr WellKnownNameFlag operator|(WellKnownNameFlag a, WellKnownNameFlag b) noexcept
