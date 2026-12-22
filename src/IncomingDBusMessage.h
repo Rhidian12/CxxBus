@@ -53,12 +53,19 @@ namespace cxxbus
     };
 
    private:
-    ReplyData m_data;
+    std::unique_ptr<ReplyData> m_data;
 
    public:
     DBusMessageHeader() = default;
     DBusMessageHeader(std::span<byte const> data, uint32_t serial, DBusMessageType messageType,
                       uint32_t headerFieldLength, uint32_t messageLength);
+
+    DBusMessageHeader(DBusMessageHeader const&) = delete;
+    DBusMessageHeader& operator=(DBusMessageHeader const&) = delete;
+    DBusMessageHeader(DBusMessageHeader&& other) = default;
+    DBusMessageHeader& operator=(DBusMessageHeader&& other) = default;
+
+    DBusMessageHeader DeepCopy() const;
 
     uint32_t GetSerial() const;
     std::optional<uint32_t> const& GetReplySerial() const;

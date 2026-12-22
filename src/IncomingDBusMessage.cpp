@@ -28,6 +28,7 @@
 #include <cassert>
 #include <cstdint>
 #include <format>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -198,68 +199,76 @@ namespace cxxbus
 
   DBusMessageHeader::DBusMessageHeader(std::span<byte const> data, uint32_t serial, DBusMessageType messageType,
                                        uint32_t headerFieldLength, uint32_t messageLength)
-    : m_data(UnmarshalDBusHeader(data, serial, messageType, headerFieldLength, messageLength))
+    : m_data(
+          std::make_unique<ReplyData>(UnmarshalDBusHeader(data, serial, messageType, headerFieldLength, messageLength)))
   {
+  }
+
+  DBusMessageHeader DBusMessageHeader::DeepCopy() const
+  {
+    DBusMessageHeader header;
+    header.m_data = std::make_unique<ReplyData>(*m_data);
+    return header;
   }
 
   uint32_t DBusMessageHeader::GetSerial() const
   {
-    return m_data.serial;
+    return m_data->serial;
   }
 
   std::optional<uint32_t> const& DBusMessageHeader::GetReplySerial() const
   {
-    return m_data.replySerial;
+    return m_data->replySerial;
   }
 
   DBusMessageType DBusMessageHeader::GetMessageType() const
   {
-    return m_data.messageType;
+    return m_data->messageType;
   }
 
   uint32_t DBusMessageHeader::GetHeaderFieldsLength() const
   {
-    return m_data.headerFieldLength;
+    return m_data->headerFieldLength;
   }
 
   uint32_t DBusMessageHeader::GetMessageLength() const
   {
-    return m_data.messageLength;
+    return m_data->messageLength;
   }
 
   std::optional<Signature> const& DBusMessageHeader::GetSignature() const
   {
-    return m_data.signature;
+    return m_data->signature;
   }
 
   std::optional<ObjectPath> const& DBusMessageHeader::GetObjectPath() const
   {
-    return m_data.objectPath;
+    return m_data->objectPath;
   }
 
   std::optional<DBusInterfaceName> const& DBusMessageHeader::GetInterface() const
   {
-    return m_data.interface;
+    return m_data->interface;
   }
 
   std::optional<std::string> const& DBusMessageHeader::GetMember() const
   {
-    return m_data.member;
+    return m_data->member;
   }
 
   std::optional<std::string> const& DBusMessageHeader::GetSender() const
   {
-    return m_data.sender;
+    return m_data->sender;
   }
 
   std::optional<std::string> const& DBusMessageHeader::GetDestination() const
   {
-    return m_data.destination;
+    return m_data->destination;
   }
 
   std::optional<std::string> const& DBusMessageHeader::GetErrorName() const
   {
-    return m_data.errorName;
+    return m_data->errorName;
   }
 
   IncomingDBusMessage::IncomingDBusMessage(DBusMessageHeader header, MessageBuffer fullMessage, uint32_t bodyOffset)
@@ -291,7 +300,7 @@ namespace cxxbus
     MessageBuffer fullMessage{AllocateMessageBuffer(m_bodyOffset + m_header.GetMessageLength(), capacity)};
     std::memcpy(fullMessage.get(), m_fullMessage.get(), m_bodyOffset + m_header.GetMessageLength());
 
-    return IncomingDBusMessage{m_header, std::move(fullMessage), m_bodyOffset};
+    return IncomingDBusMessage{m_header.DeepCopy(), std::move(fullMessage), m_bodyOffset};
   }
 
   std::optional<std::string> const& IncomingDBusMessage::GetMember() const
