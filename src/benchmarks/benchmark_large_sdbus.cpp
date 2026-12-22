@@ -13,10 +13,24 @@
 #include <cstdint>
 #include <cstdlib>
 
+#include "sdbus-c++/TypeTraits.h"
+
 sdbus::ServiceName const SERVICE_NAME = sdbus::ServiceName{"org.cxxbus.test"};
 sdbus::ObjectPath const OBJECT_PATH = sdbus::ObjectPath{"/org/cxxbus/test"};
 sdbus::InterfaceName const INTERFACE_NAME = sdbus::InterfaceName{"org.cxxbus.test"};
 sdbus::MethodName const METHOD_NAME = sdbus::MethodName{"Benchmark"};
+
+template <typename T, typename U>
+void Pump(T const& serverConn, U& future, std::unique_ptr<sdbus::IConnection> const& client)
+{
+  using namespace std::chrono_literals;
+
+  while (future.wait_for(0s) != std::future_status::ready)
+  {
+    serverConn->processPendingEvent();
+    if (client) client->processPendingEvent();
+  }
+};
 
 static void SDBus_NestedMapMessage(benchmark::State& state)
 {
@@ -47,8 +61,6 @@ static void SDBus_NestedMapMessage(benchmark::State& state)
                                          {}})
       .forInterface(INTERFACE_NAME);
 
-  serverConn->enterEventLoopAsync();
-
   auto clientConn = sdbus::createSessionBusConnection();
   auto proxy = sdbus::createProxy(*clientConn, SERVICE_NAME, OBJECT_PATH);
 
@@ -56,7 +68,9 @@ static void SDBus_NestedMapMessage(benchmark::State& state)
   {
     auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
     method << map;
-    proxy->callMethod(method);
+    auto reply = proxy->callMethodAsync(method, sdbus::with_future);
+    Pump(serverConn, reply, clientConn);
+    reply.get();
   }
 
   serverConn->releaseName(sdbus::ServiceName{"org.cxxbus.test"});
@@ -76,8 +90,6 @@ static void SDBus_MassiveArray(benchmark::State& state)
                                          {}})
       .forInterface(INTERFACE_NAME);
 
-  serverConn->enterEventLoopAsync();
-
   auto clientConn = sdbus::createSessionBusConnection();
   auto proxy = sdbus::createProxy(*clientConn, SERVICE_NAME, OBJECT_PATH);
 
@@ -92,7 +104,9 @@ static void SDBus_MassiveArray(benchmark::State& state)
   {
     auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
     method << data;
-    proxy->callMethod(method);
+    auto reply = proxy->callMethodAsync(method, sdbus::with_future);
+    Pump(serverConn, reply, clientConn);
+    reply.get();
   }
 
   serverConn->releaseName(sdbus::ServiceName{"org.cxxbus.test"});

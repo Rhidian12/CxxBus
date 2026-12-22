@@ -12,16 +12,29 @@
 #include <boost/asio/io_context.hpp>
 #include <cstdint>
 
+#include "sdbus-c++/TypeTraits.h"
+
 sdbus::ServiceName const SERVICE_NAME = sdbus::ServiceName{"org.cxxbus.test"};
 sdbus::ObjectPath const OBJECT_PATH = sdbus::ObjectPath{"/org/cxxbus/test"};
 sdbus::InterfaceName const INTERFACE_NAME = sdbus::InterfaceName{"org.cxxbus.test"};
 sdbus::MethodName const METHOD_NAME = sdbus::MethodName{"Benchmark"};
 
+template <typename T, typename U>
+void Pump(T const& serverConn, U& future, std::unique_ptr<sdbus::IConnection> const& client)
+{
+  using namespace std::chrono_literals;
+
+  while (future.wait_for(0s) != std::future_status::ready)
+  {
+    serverConn->processPendingEvent();
+    if (client) client->processPendingEvent();
+  }
+};
+
 static void SDBus_EmptyMessage(benchmark::State& state)
 {
   auto serverConn = sdbus::createSessionBusConnection(SERVICE_NAME);
   auto obj = sdbus::createObject(*serverConn, OBJECT_PATH);
-  serverConn->enterEventLoopAsync();
 
   obj
       ->addVTable(sdbus::MethodVTableItem{
@@ -34,7 +47,9 @@ static void SDBus_EmptyMessage(benchmark::State& state)
   for (auto _ : state)
   {
     auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
-    proxy->callMethod(method);
+    auto reply = proxy->callMethodAsync(method, sdbus::with_future);
+    Pump(serverConn, reply, clientConn);
+    reply.get();
   }
 
   serverConn->releaseName(SERVICE_NAME);
@@ -54,8 +69,6 @@ static void SDBus_StringMessage(benchmark::State& state)
                                          {}})
       .forInterface(INTERFACE_NAME);
 
-  serverConn->enterEventLoopAsync();
-
   auto clientConn = sdbus::createSessionBusConnection();
   auto proxy = sdbus::createProxy(*clientConn, SERVICE_NAME, OBJECT_PATH);
 
@@ -69,7 +82,9 @@ static void SDBus_StringMessage(benchmark::State& state)
   {
     auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
     method << str;
-    proxy->callMethod(method);
+    auto reply = proxy->callMethodAsync(method, sdbus::with_future);
+    Pump(serverConn, reply, clientConn);
+    reply.get();
   }
 
   serverConn->releaseName(sdbus::ServiceName{"org.cxxbus.test"});
@@ -89,8 +104,6 @@ static void SDBus_BigStringMessage(benchmark::State& state)
                                          {}})
       .forInterface(INTERFACE_NAME);
 
-  serverConn->enterEventLoopAsync();
-
   auto clientConn = sdbus::createSessionBusConnection();
   auto proxy = sdbus::createProxy(*clientConn, SERVICE_NAME, OBJECT_PATH);
 
@@ -104,7 +117,9 @@ static void SDBus_BigStringMessage(benchmark::State& state)
   {
     auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
     method << str;
-    proxy->callMethod(method);
+    auto reply = proxy->callMethodAsync(method, sdbus::with_future);
+    Pump(serverConn, reply, clientConn);
+    reply.get();
   }
 
   serverConn->releaseName(sdbus::ServiceName{"org.cxxbus.test"});
@@ -124,8 +139,6 @@ static void SDBus_StructMessage(benchmark::State& state)
                                          {}})
       .forInterface(INTERFACE_NAME);
 
-  serverConn->enterEventLoopAsync();
-
   auto clientConn = sdbus::createSessionBusConnection();
   auto proxy = sdbus::createProxy(*clientConn, SERVICE_NAME, OBJECT_PATH);
 
@@ -136,7 +149,9 @@ static void SDBus_StructMessage(benchmark::State& state)
   {
     auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
     method << fooStruct;
-    proxy->callMethod(method);
+    auto reply = proxy->callMethodAsync(method, sdbus::with_future);
+    Pump(serverConn, reply, clientConn);
+    reply.get();
   }
 
   serverConn->releaseName(sdbus::ServiceName{"org.cxxbus.test"});
@@ -156,8 +171,6 @@ static void SDBus_NestedStructMessage(benchmark::State& state)
                                          {}})
       .forInterface(INTERFACE_NAME);
 
-  serverConn->enterEventLoopAsync();
-
   auto clientConn = sdbus::createSessionBusConnection();
   auto proxy = sdbus::createProxy(*clientConn, SERVICE_NAME, OBJECT_PATH);
 
@@ -170,7 +183,9 @@ static void SDBus_NestedStructMessage(benchmark::State& state)
   {
     auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
     method << barStruct;
-    proxy->callMethod(method);
+    auto reply = proxy->callMethodAsync(method, sdbus::with_future);
+    Pump(serverConn, reply, clientConn);
+    reply.get();
   }
 
   serverConn->releaseName(sdbus::ServiceName{"org.cxxbus.test"});
@@ -195,16 +210,15 @@ static void SDBus_EmptyMessageP2P(benchmark::State& state)
           METHOD_NAME, sdbus::Signature{""}, {}, {}, {}, [](sdbus::MethodCall call) { call.createReply().send(); }, {}})
       .forInterface(INTERFACE_NAME);
 
-  serverConn->enterEventLoopAsync();
-
   auto clientConn = clientFuture.get();
-  // auto clientConn = sdbus::createDirectBusConnection(fds[1]);
   auto proxy = sdbus::createProxy(*clientConn, sdbus::ServiceName{""}, OBJECT_PATH);
 
   for (auto _ : state)
   {
     auto method = proxy->createMethodCall(INTERFACE_NAME, METHOD_NAME);
-    proxy->callMethod(method);
+    auto reply = proxy->callMethodAsync(method, sdbus::with_future);
+    Pump(serverConn, reply, clientConn);
+    reply.get();
   }
 
   serverConn->leaveEventLoop();
