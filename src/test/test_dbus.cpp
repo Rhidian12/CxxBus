@@ -92,8 +92,7 @@ namespace
 
     return IncomingDBusMessage{
         DBusMessageHeader{
-            std::span<byte const>{fullMessageBytes.begin(),
-                                  fullMessageBytes.begin() + FIRST_HEADER_PART_SIZE + headerFieldArrLength},
+            std::span<byte const>{fullMessage.get(), fullMessage.get() + FIRST_HEADER_PART_SIZE + headerFieldArrLength},
             serial, messageType, headerFieldArrLength, messageLength},
         std::move(fullMessage), FIRST_HEADER_PART_SIZE + headerFieldArrLength + nrOfPaddingBytes};
   }
@@ -206,8 +205,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestIntrospectingDBusDaemon)
                                              .Destination("org.freedesktop.DBus"));
     LOG_INFO(LOGGER, "SENT MESSAGE");
 
-    EXPECT_TRUE(reply.GetHeader().GetSignature().has_value());
-    EXPECT_EQ(reply.GetHeader().GetSignature().value(), Signature("s"));
+    EXPECT_FALSE(reply.GetHeader().GetSignature().empty());
+    EXPECT_EQ(reply.GetHeader().GetSignature(), Signature("s"));
     EXPECT_TRUE(reply.HasArguments());
 
 #ifdef GITHUB_ACTIONS
@@ -522,8 +521,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestMethodCall)
                                              .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
                                              .Destination("org.freedesktop.DBus")
                                              .Parameter(std::string{"com.dbus.CxxTest"}));
-    EXPECT_TRUE(reply.GetHeader().GetSignature().has_value());
-    EXPECT_EQ(reply.GetHeader().GetSignature().value(), Signature("b"));
+    EXPECT_FALSE(reply.GetHeader().GetSignature().empty());
+    EXPECT_EQ(reply.GetHeader().GetSignature(), Signature("b"));
     EXPECT_TRUE(reply.HasArguments());
     EXPECT_EQ(reply.template Get<bool>(), true);
   };
@@ -740,8 +739,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestSystemBus)
                                                .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
                                                .Destination("org.freedesktop.DBus")
                                                .Parameter(std::string{"com.dbus.CxxTest"}));
-      EXPECT_TRUE(reply.GetHeader().GetSignature().has_value());
-      EXPECT_EQ(reply.GetHeader().GetSignature().value(), Signature("b"));
+      EXPECT_FALSE(reply.GetHeader().GetSignature().empty());
+      EXPECT_EQ(reply.GetHeader().GetSignature(), Signature("b"));
       EXPECT_TRUE(reply.HasArguments());
       EXPECT_EQ(reply.template Get<bool>(), true);
     }
@@ -772,8 +771,7 @@ TYPED_TEST(DBusConnectionTestSuite, TestMessageFilter)
     uint32_t const id = co_await conn2->RegisterMessageFilter(
         [&nrOfCalls, conn2](IncomingDBusMessage const& msg) -> boost::asio::awaitable<MessageHandled>
         {
-          LOG_INFO(LOGGER, "Message filter called for message with member '{}'",
-                   msg.GetHeader().GetMember().value_or(""));
+          LOG_INFO(LOGGER, "Message filter called for message with member '{}'", msg.GetHeader().GetMember());
           ++nrOfCalls;
 
           if (msg.GetHeader().GetMember() == "Handle")

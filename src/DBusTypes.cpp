@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <string>
 
 #include "DBusHelpers.h"
 
@@ -62,7 +63,7 @@ namespace cxxbus
 
     // Returns std::nullopt if the provided name is valid
     // Returns a filled std::optional containing an error reason if the name is invalid
-    std::optional<std::string> ValidateDBusInterfaceName(std::string const& name)
+    std::optional<std::string> ValidateDBusInterfaceName(std::string_view name)
     {
       // An interface name must be:
       //  - Non-empty
@@ -79,7 +80,7 @@ namespace cxxbus
 
     // Returns std::nullopt if the provided path is valid
     // Returns a filled std::optional containing an error reason if the path is invalid
-    std::optional<std::string> ValidateDBusObjectPath(std::string const& path)
+    std::optional<std::string> ValidateDBusObjectPath(std::string_view path)
     {
       // An Object Path must be:
       //  - Non-empty
@@ -97,7 +98,7 @@ namespace cxxbus
       for (size_t i{elementStart}; i <= path.size(); ++i)
       {
         // Did we find a slash or have we reached the end of our string?
-        if (path[i] == '/' || i == path.size())
+        if (i == path.size() || path[i] == '/')
         {
           // Did we already set the start of our element to this index? If so the previous index was ALSO a slash
           // Which can mean we failed for several reasons, list them and error
@@ -135,6 +136,16 @@ namespace cxxbus
     m_path = std::move(path);
   }
 
+  ObjectPath::ObjectPath(char const* path)
+    : ObjectPath{std::string{path}}
+  {
+  }
+
+  ObjectPath::ObjectPath(char const* path, size_t length)
+    : ObjectPath{std::string{path, length}}
+  {
+  }
+
   uint32_t ObjectPath::size() const
   {
     return m_path.size();
@@ -148,6 +159,11 @@ namespace cxxbus
   ObjectPath::operator std::string_view() const
   {
     return m_path;
+  }
+
+  ObjectPath::operator ObjectPathView() const
+  {
+    return ObjectPathView{m_path};
   }
 
   std::string const& ObjectPath::GetPath() const
@@ -170,8 +186,88 @@ namespace cxxbus
     return m_path == str;
   }
 
+  ObjectPathView::ObjectPathView(std::string_view path)
+    : m_path(path)
+  {
+  }
+
+  ObjectPathView::ObjectPathView(char const* path)
+    : ObjectPathView{std::string_view{path}}
+  {
+  }
+
+  ObjectPathView::ObjectPathView(char const* path, size_t length)
+    : ObjectPathView{std::string_view{path, length}}
+  {
+  }
+
+  uint32_t ObjectPathView::size() const
+  {
+    return m_path.size();
+  }
+
+  ObjectPathView::operator std::string() const
+  {
+    return std::string{m_path};
+  }
+
+  ObjectPathView::operator std::string_view() const
+  {
+    return m_path;
+  }
+
+  ObjectPathView::operator ObjectPath() const
+  {
+    return ObjectPath{std::string{m_path}};
+  }
+
+  std::string_view ObjectPathView::GetPath() const
+  {
+    return m_path;
+  }
+
+  char const* ObjectPathView::data() const
+  {
+    return m_path.data();
+  }
+
+  bool ObjectPathView::contains(char c) const
+  {
+    return m_path.contains(c);
+  }
+
+  bool ObjectPathView::empty() const
+  {
+    return m_path.empty();
+  }
+
+  bool ObjectPathView::operator==(std::string const& str) const noexcept
+  {
+    return m_path == str;
+  }
+
+  bool ObjectPathView::operator==(std::string_view str) const noexcept
+  {
+    return m_path == str;
+  }
+
   Signature::Signature(std::string signature)
     : m_signature(std::move(signature))
+  {
+  }
+
+  Signature::Signature(char const* signature)
+    : Signature(std::string{signature})
+  {
+  }
+
+  Signature::Signature(char const* signature, size_t length)
+    : Signature(std::string{signature, length})
+  {
+  }
+
+  Signature::Signature(std::string_view signature)
+    : Signature(std::string{signature})
   {
   }
 
@@ -190,6 +286,11 @@ namespace cxxbus
     return m_signature;
   }
 
+  Signature::operator SignatureView() const
+  {
+    return SignatureView{m_signature};
+  }
+
   std::string const& Signature::GetSignature() const
   {
     return m_signature;
@@ -201,7 +302,7 @@ namespace cxxbus
     return ::cxxbus::GetAlignmentOfSignature(m_signature[0]);
   }
 
-  bool Signature::Empty() const
+  bool Signature::empty() const
   {
     return m_signature.empty();
   }
@@ -221,7 +322,78 @@ namespace cxxbus
     return m_signature == str;
   }
 
-  bool ObjectPath::Empty() const
+  SignatureView::SignatureView(char const* signature)
+    : m_signature(signature)
+  {
+  }
+
+  SignatureView::SignatureView(char const* signature, size_t length)
+    : m_signature(signature, length)
+  {
+  }
+
+  SignatureView::SignatureView(std::string_view signature)
+    : m_signature(signature)
+  {
+  }
+
+  uint32_t SignatureView::size() const
+  {
+    return m_signature.size();
+  }
+
+  SignatureView::operator std::string() const
+  {
+    return std::string{m_signature};
+  }
+
+  SignatureView::operator std::string_view() const
+  {
+    return m_signature;
+  }
+
+  SignatureView::operator Signature() const
+  {
+    return Signature{std::string{m_signature}};
+  }
+
+  std::string_view SignatureView::GetSignature() const
+  {
+    return m_signature;
+  }
+
+  // Get the alignment of the contained signature
+  uint8_t SignatureView::GetAlignmentOfSignature() const
+  {
+    return ::cxxbus::GetAlignmentOfSignature(m_signature[0]);
+  }
+
+  bool SignatureView::empty() const
+  {
+    return m_signature.empty();
+  }
+
+  char const* SignatureView::data() const
+  {
+    return m_signature.data();
+  }
+
+  bool SignatureView::contains(char c) const
+  {
+    return m_signature.contains(c);
+  }
+
+  bool SignatureView::operator==(std::string const& str) const
+  {
+    return m_signature == str;
+  }
+
+  bool SignatureView::operator==(std::string_view str) const
+  {
+    return m_signature == str;
+  }
+
+  bool ObjectPath::empty() const
   {
     return m_path.empty();
   }
@@ -324,6 +496,16 @@ namespace cxxbus
     m_name = std::move(interfaceName);
   }
 
+  DBusInterfaceName::DBusInterfaceName(char const* interfaceName)
+    : DBusInterfaceName(std::string{interfaceName})
+  {
+  }
+
+  DBusInterfaceName::DBusInterfaceName(char const* interfaceName, size_t length)
+    : DBusInterfaceName(std::string{interfaceName, length})
+  {
+  }
+
   std::string const& DBusInterfaceName::GetName() const
   {
     return m_name;
@@ -359,7 +541,77 @@ namespace cxxbus
     return m_name;
   }
 
+  DBusInterfaceName::operator DBusInterfaceNameView() const
+  {
+    return DBusInterfaceNameView{m_name};
+  }
+
   bool DBusInterfaceName::operator==(std::string const& str) const
+  {
+    return m_name == str;
+  }
+
+  DBusInterfaceNameView::DBusInterfaceNameView(std::string_view interfaceName)
+    : m_name(std::move(interfaceName))
+  {
+  }
+
+  DBusInterfaceNameView::DBusInterfaceNameView(char const* interfaceName)
+    : DBusInterfaceNameView(std::string_view{interfaceName})
+  {
+  }
+
+  DBusInterfaceNameView::DBusInterfaceNameView(char const* interfaceName, size_t length)
+    : DBusInterfaceNameView(std::string_view{interfaceName, length})
+  {
+  }
+
+  std::string_view DBusInterfaceNameView::GetName() const
+  {
+    return m_name;
+  }
+
+  uint32_t DBusInterfaceNameView::size() const
+  {
+    return m_name.size();
+  }
+
+  bool DBusInterfaceNameView::empty() const
+  {
+    return m_name.empty();
+  }
+
+  char const* DBusInterfaceNameView::data() const
+  {
+    return m_name.data();
+  }
+
+  bool DBusInterfaceNameView::contains(char c) const
+  {
+    return m_name.contains(c);
+  }
+
+  DBusInterfaceNameView::operator std::string() const
+  {
+    return std::string{m_name};
+  }
+
+  DBusInterfaceNameView::operator std::string_view() const
+  {
+    return m_name;
+  }
+
+  DBusInterfaceNameView::operator DBusInterfaceName() const
+  {
+    return DBusInterfaceName{std::string{m_name}};
+  }
+
+  bool DBusInterfaceNameView::operator==(std::string const& str) const
+  {
+    return m_name == str;
+  }
+
+  bool DBusInterfaceNameView::operator==(std::string_view str) const
   {
     return m_name == str;
   }

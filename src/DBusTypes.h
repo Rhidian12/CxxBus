@@ -118,6 +118,7 @@ namespace cxxbus
     std::array<DBusMessageType, 2> requiredMessageType;
   };
 
+  class ObjectPathView;
   class ObjectPath
   {
    private:
@@ -125,44 +126,111 @@ namespace cxxbus
 
    public:
     ObjectPath() = default;
-    ObjectPath(std::string path);
+    explicit ObjectPath(char const* path);
+    ObjectPath(char const* path, size_t length);
+    explicit ObjectPath(std::string path);
 
     uint32_t size() const;
 
     explicit operator std::string() const;
     explicit operator std::string_view() const;
+    operator ObjectPathView() const;
 
     std::string const& GetPath() const;
     char const* data() const;
     bool contains(char c) const;
 
-    bool Empty() const;
+    bool empty() const;
 
     bool operator==(ObjectPath const&) const noexcept = default;
     bool operator==(std::string const& str) const noexcept;
   };
 
+  class ObjectPathView
+  {
+   private:
+    std::string_view m_path;
+
+   public:
+    ObjectPathView() = default;
+    explicit ObjectPathView(char const* path);
+    ObjectPathView(char const* path, size_t length);
+    explicit ObjectPathView(std::string_view path);
+
+    uint32_t size() const;
+
+    explicit operator std::string() const;
+    explicit operator std::string_view() const;
+    explicit operator ObjectPath() const;
+
+    std::string_view GetPath() const;
+    char const* data() const;
+    bool contains(char c) const;
+
+    bool empty() const;
+
+    bool operator==(ObjectPathView const&) const noexcept = default;
+    bool operator==(std::string_view str) const noexcept;
+    bool operator==(std::string const& str) const noexcept;
+  };
+
+  class SignatureView;
   class Signature
   {
    private:
     std::string m_signature;
 
    public:
-    Signature(std::string signature);
+    explicit Signature(char const* signature);
+    Signature(char const* signature, size_t length);
+    explicit Signature(std::string signature);
+    explicit Signature(std::string_view signature);
 
     uint32_t size() const;
     explicit operator std::string() const;
     explicit operator std::string_view() const;
+    operator SignatureView() const;
+
     std::string const& GetSignature() const;
     // Get the alignment of the contained signature
     uint8_t GetAlignmentOfSignature() const;
-    bool Empty() const;
+
+    bool empty() const;
     char const* data() const;
     bool contains(char c) const;
 
     auto operator<=>(Signature const&) const noexcept = default;
     bool operator==(Signature const&) const = default;
     bool operator==(std::string const& str) const;
+  };
+
+  class SignatureView
+  {
+   private:
+    std::string_view m_signature;
+
+   public:
+    SignatureView() = default;
+    explicit SignatureView(char const* signature);
+    SignatureView(char const* signature, size_t length);
+    explicit SignatureView(std::string_view signature);
+
+    uint32_t size() const;
+
+    explicit operator std::string() const;
+    explicit operator std::string_view() const;
+    explicit operator Signature() const;
+
+    std::string_view GetSignature() const;
+    // Get the alignment of the contained signature
+    uint8_t GetAlignmentOfSignature() const;
+    bool empty() const;
+    char const* data() const;
+    bool contains(char c) const;
+
+    bool operator==(SignatureView const&) const = default;
+    bool operator==(std::string const& str) const;
+    bool operator==(std::string_view str) const;
   };
 
   template <typename... Ts>
@@ -250,12 +318,15 @@ namespace cxxbus
     bool operator==(std::string const& str) const noexcept;
   };
 
+  class DBusInterfaceNameView;
   class DBusInterfaceName
   {
    private:
     std::string m_name;
 
    public:
+    explicit DBusInterfaceName(char const* interfaceName);
+    explicit DBusInterfaceName(char const* interfaceName, size_t length);
     explicit DBusInterfaceName(std::string interfaceName);
 
     std::string const& GetName() const;
@@ -263,6 +334,7 @@ namespace cxxbus
     uint32_t size() const;
     explicit operator std::string() const;
     explicit operator std::string_view() const;
+    operator DBusInterfaceNameView() const;
     bool empty() const;
     char const* data() const;
     bool contains(char c) const;
@@ -270,6 +342,32 @@ namespace cxxbus
     auto operator<=>(DBusInterfaceName const&) const noexcept = default;
     bool operator==(DBusInterfaceName const&) const = default;
     bool operator==(std::string const& str) const;
+  };
+
+  class DBusInterfaceNameView
+  {
+   private:
+    std::string_view m_name;
+
+   public:
+    DBusInterfaceNameView() = default;
+    explicit DBusInterfaceNameView(char const* interfaceName);
+    DBusInterfaceNameView(char const* interfaceName, size_t length);
+    explicit DBusInterfaceNameView(std::string_view interfaceName);
+
+    std::string_view GetName() const;
+
+    uint32_t size() const;
+    explicit operator std::string() const;
+    explicit operator std::string_view() const;
+    explicit operator DBusInterfaceName() const;
+    bool empty() const;
+    char const* data() const;
+    bool contains(char c) const;
+
+    bool operator==(DBusInterfaceNameView const&) const = default;
+    bool operator==(std::string const& str) const;
+    bool operator==(std::string_view str) const;
   };
 
   class DBusErrorName

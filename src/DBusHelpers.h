@@ -189,15 +189,15 @@ namespace cxxbus
     {
       return ConstexprString<1>{"d"};
     }
-    else if constexpr (IsString<T> || std::same_as<T, DBusInterfaceName>)
+    else if constexpr (IsString<T> || std::same_as<T, DBusInterfaceName> || std::same_as<T, DBusInterfaceNameView>)
     {
       return ConstexprString<1>{"s"};
     }
-    else if constexpr (std::is_same_v<T, ObjectPath>)
+    else if constexpr (std::is_same_v<T, ObjectPath> || std::is_same_v<T, ObjectPathView>)
     {
       return ConstexprString<1>{"o"};
     }
-    else if constexpr (std::is_same_v<T, Signature>)
+    else if constexpr (std::is_same_v<T, Signature> || std::is_same_v<T, SignatureView>)
     {
       return ConstexprString<1>{"g"};
     }

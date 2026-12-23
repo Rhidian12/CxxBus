@@ -47,6 +47,7 @@
 #include <exception>
 #include <format>
 #include <future>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -715,9 +716,9 @@ namespace cxxbus
     DBusMessageHeader const& messageHeader = message.GetHeader();
 
     // We're dealing with a reply from a previously sent message
-    if (messageHeader.GetReplySerial().has_value())
+    if (messageHeader.GetReplySerial() != std::numeric_limits<uint32_t>::max())
     {
-      uint32_t const replySerial{messageHeader.GetReplySerial().value()};
+      uint32_t const replySerial{messageHeader.GetReplySerial()};
       LOG_TRACE(LOGGER, "Received reply to message with serial '{}'. Reply: '{}'", replySerial, message.GetInfo());
 
       // This can only be set to 'true' if we didn't send a message with this serial first
@@ -754,7 +755,7 @@ namespace cxxbus
         for (MatchRuleInfo const& info : state->matchRules)
         {
           if (info.rule.Matches(message,
-                                state->nameCache->GetWellKnownNames(message.GetHeader().GetSender().value_or(""))))
+                                state->nameCache->GetWellKnownNames(std::string{message.GetHeader().GetSender()})))
           {
             LOG_TRACE(LOGGER, "Rule '{}' matched incoming signal", info.rule.GetRule());
             boost::asio::io_context& ioContext{info.executeOnUserContext ? m_userIOContext : *m_state->ioContext};
@@ -805,8 +806,7 @@ namespace cxxbus
         }
       }
 
-      std::string const path =
-          messageHeader.GetObjectPath().transform([](ObjectPath const& path) { return path.GetPath(); }).value_or("");
+      std::string path = messageHeader.GetObjectPath().GetPath();
 
       if (state->objectPathHandlers.contains(path))
       {
@@ -831,15 +831,16 @@ namespace cxxbus
         if constexpr (SingleThreaded)
         {
           // In `SingleThreaded` mode we always run on `m_userIOContext` so just invoke our handlers immediately
-          co_await invokeObjectPathHandlers(std::move(state), std::move(message), std::move(path));
+          co_await invokeObjectPathHandlers(std::move(state), std::move(message), ObjectPath{std::move(path)});
         }
         else
         {
           // We always want to run them on `m_userIOContext` and we're guaranteed here to NOT be running on
           // `m_userIOContext` so enqueue them on `m_userIOContext`
-          boost::asio::co_spawn(m_userIOContext,
-                                invokeObjectPathHandlers(std::move(state), std::move(message), std::move(path)),
-                                boost::asio::detached);
+          boost::asio::co_spawn(
+              m_userIOContext,
+              invokeObjectPathHandlers(std::move(state), std::move(message), ObjectPath{std::move(path)}),
+              boost::asio::detached);
         }
 
         co_return;
@@ -874,7 +875,8 @@ namespace cxxbus
         {
           // We always want to run them on `m_userIOContext` and we're guaranteed here to NOT be running on
           // `m_userIOContext` so enqueue them on `m_userIOContext`
-          boost::asio::co_spawn(m_userIOContext, invokeOnIncomingHandlers(std::move(state), message.DeepCopy()),
+          IncomingDBusMessage copiedMessage = message.DeepCopy();
+          boost::asio::co_spawn(m_userIOContext, invokeOnIncomingHandlers(std::move(state), std::move(copiedMessage)),
                                 [this, message = std::move(message)](std::exception_ptr, MessageHandled handled) -> void
                                 {
                                   if (handled == MessageHandled::NO)
@@ -954,7 +956,7 @@ namespace cxxbus
 
     // 5th, wait for the reply to be sent back to us from the ReadLoop() coroutine
     IncomingDBusMessage reply = co_await channel->async_receive(boost::asio::use_awaitable);
-    LOG_TRACE(LOGGER, "Got a reply for '{}'", reply.GetHeader().GetReplySerial().value());
+    LOG_TRACE(LOGGER, "Got a reply for '{}'", reply.GetHeader().GetReplySerial());
     if (!newChannelUsed) [[likely]]
     {
       channInfo.ready = true;
@@ -967,14 +969,14 @@ namespace cxxbus
     if (reply.GetHeader().GetMessageType() == DBusMessageType::ERROR) [[unlikely]]
     {
       // We got an error, so throw an error here
-      if (!reply.GetHeader().GetErrorName().has_value())
+      if (reply.GetHeader().GetErrorName().empty())
       {
         LOG_TRACE(LOGGER, "Incoming DBus Error did not specify the ERROR_NAME header field");
       }
 
       throw DBusError{
-          reply.GetHeader().GetErrorName().has_value() ? reply.GetHeader().GetErrorName().value() : "Missing",
-          reply.HasArguments() && reply.GetHeader().GetSignature().value_or(Signature{""}) == "s"
+          !reply.GetHeader().GetErrorName().empty() ? std::string{reply.GetHeader().GetErrorName()} : "Missing",
+          reply.HasArguments() && reply.GetHeader().GetSignature() == "s"
               ? reply.Get<std::string>()
               : "No error message was provided by the remote"};
     }
