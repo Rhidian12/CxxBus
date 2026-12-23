@@ -94,37 +94,37 @@ See [using-cxxbus](./docs/using-cxxbus.md) for documentation.
 
 ## Benchmarks
 
-Benchmark can be seen in the [benchmarks](./src/benchmarks/) folder. All benchmarks were run on an Arch Linux system with CPU + RAM TODO
+Benchmark can be seen in the [benchmarks](./src/benchmarks/) folder. All benchmarks were run on an Arch Linux system with an DMD Ryzen 9 5900X 12-Core processor + 32Gigs RAM
 
-All benchmarks were run on Clang TODO VERSION
-
-via the CMake build command: `cmake -DCXXBUS_ENABLE_BENCHMARKS=ON -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -G Ninja -S . -B build`
-Every benchmark was run via the GoogleBenchmark command line: `<binary> --benchmark_report_aggregates_only=true --benchmark_repetitions=10 --benchmark_out_format=json --benchmark_out=<file>`
+All benchmarks were run on Clang 23.1.5 via the Python script `src/benchmarks/run_benchmarks.py`
 ![benchmarks](https://github.com/Rhidian12/CxxBus/blob/main/results.png)
 ![large_benchmarks](https://github.com/Rhidian12/CxxBus/blob/main/results_large.png)
 Textual version of the benchmarks:
 
 - **EmptyMessage**
-  - CxxBus: 30 100 ns
-  - SDBus:  30 143 ns
+  - CxxBus: 29 465 ns **(~3% slower than SDBus)**
+  - SDBus:  28 533 ns
 - **StringMessage**
-  - CxxBus: 30 564 ns
-  - SDBus:  30 465 ns
+  - CxxBus: 29 902 ns **(~1% slower than SDBus)**
+  - SDBus:  29 402 ns
 - **BigStringMessage**
-  - CxxBus: 37 936 ns **(~31% faster than SDBus)**
-  - SDBus:  55 042 ns
+  - CxxBus: 36 169 ns **(~31% faster than SDBus)**
+  - SDBus:  55 237 ns
 - **StructMessage**
-  - CxxBus: 30 706 ns
-  - SDBus:  31 861 ns
+  - CxxBus: 29 847 ns **(~1% faster than SDBus)**
+  - SDBus:  30 155 ns
 - **NestedStructMessage**
-  - CxxBus: 31 249 ns
-  - SDBus:  32 926 ns
+  - CxxBus: 30 760 ns **(equal)**
+  - SDBus:  30 747 ns
+- **EmptyMessageP2P**
+  - CxxBus: 9 899 ns **(~32% slower than SDBus)**
+  - SDBus:  7 479 ns
 - **NestedMapMessage**
-  - CxxBus: 2 253 824 ns **(~61% faster than SDBus)**
-  - SDBus:  5 788 264 ns
+  - CxxBus: 2 234 143 ns **(~62% faster than SDBus)**
+  - SDBus:  6 008 278 ns
 - **MassiveArray**
-  - CxxBus: 2 461 630 ns **(~18% faster than SDBus)**
-  - SDBus:  3 012 533 ns
+  - CxxBus: 2 659 669 ns **(~8% faster than SDBus)**
+  - SDBus:  2 897 473 ns
 
 ## Future work
 
