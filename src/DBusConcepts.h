@@ -96,6 +96,11 @@ namespace cxxbus
       std::same_as<std::decay_t<T>, DBusInterfaceNameView>;
 
   template <typename T>
+  concept IsViewlikeType =
+      std::same_as<std::decay_t<T>, SignatureView> || std::same_as<std::decay_t<T>, ObjectPathView> ||
+      std::same_as<std::decay_t<T>, DBusInterfaceNameView> || std::same_as<std::decay_t<T>, std::string_view>;
+
+  template <typename T>
   concept IsDBusMultipleCompleteTypes = IsSpecialisation<T, MultipleCompleteTypes>;
 
   template <typename T>

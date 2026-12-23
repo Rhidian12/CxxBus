@@ -109,6 +109,11 @@ namespace cxxbus
           TOVerride castData{static_cast<std::remove_reference_t<T>>(data)};
           MarshalDBusTypeImpl(castData, dbusType);
         }
+        else if constexpr (IsViewlikeType<TOVerride>)
+        {
+          decltype(GetViewlikeTypeOf<T>()) castData{static_cast<std::remove_reference_t<T>>(data)};
+          MarshalDBusTypeImpl(castData, dbusType);
+        }
         else
         {
           TOVerride const* castData{static_cast<std::remove_reference_t<T> const*>(data)};
@@ -195,9 +200,10 @@ namespace cxxbus
             std::memcpy(buff.data(), value.data(), length);
           }
 
-          variant.m_variantData.emplace<VariantData>(Signature{std::string{GetTypeSignature<std::remove_cvref_t<T>>()}},
-                                                     GetAlignmentOfDBusType<std::remove_cvref_t<T>>(), std::move(buff),
-                                                     &vTableInstance<char const*, std::remove_cvref_t<T>>);
+          variant.m_variantData.emplace<VariantData>(
+              Signature{std::string{GetTypeSignature<std::remove_cvref_t<T>>()}},
+              GetAlignmentOfDBusType<std::remove_cvref_t<T>>(), std::move(buff),
+              &vTableInstance<char const*, std::remove_cvref_t<decltype(GetViewlikeTypeOf<std::decay_t<T>>())>>);
 
           return variant;
         }
@@ -407,7 +413,8 @@ namespace cxxbus
       {
         variant.m_variantData.emplace<VariantData>(
             Signature{std::string{GetTypeSignature<std::remove_cvref_t<T>>()}}, std::string_view{value},
-            &vTableInstance<char const*, std::remove_cvref_t<T>>, GetAlignmentOfDBusType<std::remove_cvref_t<T>>());
+            &vTableInstance<char const*, std::remove_cvref_t<decltype(GetViewlikeTypeOf<std::decay_t<T>>())>>,
+            GetAlignmentOfDBusType<std::remove_cvref_t<T>>());
 
         return variant;
       }

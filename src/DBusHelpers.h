@@ -282,4 +282,29 @@ namespace cxxbus
     }
     // [TODO]: Unix FD
   }
+
+  template <typename T>
+  constexpr auto GetViewlikeTypeOf()
+  {
+    if constexpr (std::same_as<T, std::string>)
+    {
+      return std::string_view{};
+    }
+    else if constexpr (std::same_as<T, ObjectPath>)
+    {
+      return ObjectPathView{};
+    }
+    else if constexpr (std::same_as<T, DBusInterfaceName>)
+    {
+      return DBusInterfaceNameView{};
+    }
+    else if constexpr (std::same_as<T, Signature>)
+    {
+      return SignatureView{};
+    }
+    else
+    {
+      static_assert(false, "Unknown type to get a view-like type of");
+    }
+  }
 }  // namespace cxxbus
