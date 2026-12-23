@@ -51,6 +51,6 @@ namespace cxxbus
     }
 
     capacity = minimumSize;
-    return MessageBuffer{new byte[minimumSize]{}, MessageBufferDeleter{MessageBufferDeleter::NotPartOfPoolTag}};
+    return MessageBuffer{new byte[minimumSize], MessageBufferDeleter{MessageBufferDeleter::NotPartOfPoolTag}};
   }
 }  // namespace cxxbus
