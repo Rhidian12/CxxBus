@@ -11,6 +11,7 @@
 #include <boost/asio/awaitable.hpp>
 #include <boost/asio/io_context.hpp>
 #include <cstdint>
+#include <memory>
 
 #include "sdbus-c++/TypeTraits.h"
 
@@ -19,15 +20,29 @@ sdbus::ObjectPath const OBJECT_PATH = sdbus::ObjectPath{"/org/cxxbus/test"};
 sdbus::InterfaceName const INTERFACE_NAME = sdbus::InterfaceName{"org.cxxbus.test"};
 sdbus::MethodName const METHOD_NAME = sdbus::MethodName{"Benchmark"};
 
-template <typename T, typename U>
-void Pump(T const& serverConn, U& future, std::unique_ptr<sdbus::IConnection> const& client)
+template <typename T>
+void Pump(std::unique_ptr<sdbus::IConnection> const& serverConn, T& future,
+          std::unique_ptr<sdbus::IConnection> const& client)
 {
   using namespace std::chrono_literals;
 
   while (future.wait_for(0s) != std::future_status::ready)
   {
-    serverConn->processPendingEvent();
-    if (client) client->processPendingEvent();
+    bool serverWorked = serverConn->processPendingEvent();
+    bool clientWorked = client->processPendingEvent();
+
+    if (serverWorked || clientWorked)
+    {
+      continue;
+    }
+
+    auto const s = serverConn->getEventLoopPollData();
+    auto const c = client->getEventLoopPollData();
+
+    pollfd fds[]{{s.fd, s.events, 0}, {c.fd, c.events, 0}};
+    int const st = s.getPollTimeout();
+    int const ct = c.getPollTimeout();
+    poll(fds, 2, st < 0 ? ct : ct < 0 ? st : std::min(st, ct));
   }
 };
 
