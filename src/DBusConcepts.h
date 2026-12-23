@@ -34,8 +34,11 @@
 namespace cxxbus
 {
   class Signature;
+  class SignatureView;
   class ObjectPath;
+  class ObjectPathView;
   class DBusInterfaceName;
+  class DBusInterfaceNameView;
   class Variant;
   class FastVariant;
   template <typename... Ts>
@@ -88,7 +91,9 @@ namespace cxxbus
   template <typename T>
   concept IsDBusBasicStringlikeType =
       IsString<std::decay_t<T>> || std::same_as<std::decay_t<T>, ObjectPath> ||
-      std::same_as<std::decay_t<T>, Signature> || std::same_as<std::decay_t<T>, DBusInterfaceName>;
+      std::same_as<std::decay_t<T>, Signature> || std::same_as<std::decay_t<T>, DBusInterfaceName> ||
+      std::same_as<std::decay_t<T>, SignatureView> || std::same_as<std::decay_t<T>, ObjectPathView> ||
+      std::same_as<std::decay_t<T>, DBusInterfaceNameView>;
 
   template <typename T>
   concept IsDBusMultipleCompleteTypes = IsSpecialisation<T, MultipleCompleteTypes>;

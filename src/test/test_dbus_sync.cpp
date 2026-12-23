@@ -59,8 +59,8 @@ TEST_F(SyncDBusConnectionTestSuite, TestIntrospectingDBusDaemon)
                                            .Destination("org.freedesktop.DBus"));
 
     EXPECT_EQ(threadID, std::this_thread::get_id());
-    EXPECT_TRUE(reply.GetHeader().GetSignature().has_value());
-    EXPECT_EQ(reply.GetHeader().GetSignature().value(), Signature("s"));
+    EXPECT_FALSE(reply.GetHeader().GetSignature().empty());
+    EXPECT_EQ(reply.GetHeader().GetSignature(), Signature("s"));
     EXPECT_TRUE(reply.HasArguments());
 #ifdef GITHUB_ACTIONS
     EXPECT_EQ(reply.Get<std::string>(),
@@ -377,8 +377,8 @@ TEST_F(SyncDBusConnectionTestSuite, TestMethodCall)
                                            .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
                                            .Destination("org.freedesktop.DBus")
                                            .Parameter(std::string{"com.dbus.CxxTest"}));
-    EXPECT_TRUE(reply.GetHeader().GetSignature().has_value());
-    EXPECT_EQ(reply.GetHeader().GetSignature().value(), Signature("b"));
+    EXPECT_FALSE(reply.GetHeader().GetSignature().empty());
+    EXPECT_EQ(reply.GetHeader().GetSignature(), Signature("b"));
     EXPECT_TRUE(reply.HasArguments());
     EXPECT_EQ(reply.Get<bool>(), true);
 

@@ -23,7 +23,6 @@
 #pragma once
 
 #include <cstdint>
-#include <optional>
 
 #include "DBus.h"
 #include "DBusTypes.h"
@@ -33,19 +32,22 @@ namespace cxxbus
 {
   class DBusMessageHeader
   {
+   private:
+    friend class IncomingDBusMessage;
+
    public:
     struct ReplyData
     {
       uint32_t serial;
-      std::optional<uint32_t> replySerial;
+      uint32_t replySerial;
       DBusMessageType messageType;
-      std::optional<ObjectPath> objectPath;
-      std::optional<DBusInterfaceName> interface;
-      std::optional<std::string> member;
-      std::optional<std::string> errorName;
-      std::optional<Signature> signature;
-      std::optional<std::string> sender;
-      std::optional<std::string> destination;
+      ObjectPathView objectPath;
+      DBusInterfaceNameView interface;
+      std::string_view member;
+      std::string_view errorName;
+      SignatureView signature;
+      std::string_view sender;
+      std::string_view destination;
       uint32_t messageLength;
       uint32_t headerFieldLength;
 
@@ -61,18 +63,18 @@ namespace cxxbus
                       uint32_t headerFieldLength, uint32_t messageLength);
 
     uint32_t GetSerial() const;
-    std::optional<uint32_t> const& GetReplySerial() const;
+    uint32_t GetReplySerial() const;
     DBusMessageType GetMessageType() const;
     uint32_t GetHeaderFieldsLength() const;
     uint32_t GetMessageLength() const;
-    std::optional<Signature> const& GetSignature() const;
-    std::optional<ObjectPath> const& GetObjectPath() const;
-    std::optional<DBusInterfaceName> const& GetInterface() const;
+    Signature GetSignature() const;
+    ObjectPath GetObjectPath() const;
+    DBusInterfaceName GetInterface() const;
     // Either method name or signal name, depending on message type
-    std::optional<std::string> const& GetMember() const;
-    std::optional<std::string> const& GetSender() const;
-    std::optional<std::string> const& GetDestination() const;
-    std::optional<std::string> const& GetErrorName() const;
+    std::string_view GetMember() const;
+    std::string_view GetSender() const;
+    std::string_view GetDestination() const;
+    std::string_view GetErrorName() const;
 
     bool operator==(DBusMessageHeader const&) const noexcept = default;
   };
@@ -86,7 +88,7 @@ namespace cxxbus
 
    public:
     IncomingDBusMessage(DBusMessageHeader header, MessageBuffer fullMessage, uint32_t bodyOffset);
-    IncomingDBusMessage() = default;
+    IncomingDBusMessage() = default;  // Must be default constructible for Boost.Asio channels
 
     IncomingDBusMessage(IncomingDBusMessage const&) noexcept = delete;
     IncomingDBusMessage& operator=(IncomingDBusMessage const&) noexcept = delete;
@@ -95,16 +97,16 @@ namespace cxxbus
 
     IncomingDBusMessage DeepCopy() const;
 
-    std::optional<std::string> const& GetMember() const;
+    std::string_view GetMember() const;
     uint32_t GetSerial() const;
-    std::optional<std::string> const& GetSender() const;
+    std::string_view GetSender() const;
     DBusMessageHeader const& GetHeader() const;
-    std::optional<Signature> const& GetSignature() const;
+    Signature GetSignature() const;
 
     template <IsDBusType T>
     T Get() const
     {
-      return UnmarshalDBusType<T>(GetMessageBody(), m_header.GetSignature()->GetSignature());
+      return UnmarshalDBusType<T>(GetMessageBody(), m_header.GetSignature().GetSignature());
     }
 
     // Do we have any arguments in our message body?

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdint>
+#include <limits>
 #include <optional>
 
 #include "gtest/gtest.h"
@@ -211,7 +212,7 @@ TEST_F(DBusMessageTestSuite, DeserializeHelloMessageRoundTrip)
   EXPECT_EQ(header.GetObjectPath(), ObjectPath("/org/freedesktop/DBus"));
   EXPECT_EQ(header.GetInterface(), "org.freedesktop.DBus");
   EXPECT_EQ(header.GetMember(), "Hello");
-  EXPECT_FALSE(header.GetSignature().has_value());  // no body -> no SIGNATURE field
+  EXPECT_TRUE(header.GetSignature().empty());  // no body -> no SIGNATURE field
   EXPECT_TRUE(message.GetMessageBody().empty());
 }
 
@@ -280,18 +281,18 @@ TEST_F(DBusMessageTestSuite, DeserializeMethodReturnReplyWithBody)
   EXPECT_EQ(header.GetHeaderFieldsLength(), 15u);
   EXPECT_EQ(header.GetMessageLength(), 10u);
 
-  ASSERT_TRUE(header.GetReplySerial().has_value());
-  EXPECT_EQ(header.GetReplySerial().value(), 1u);
+  ASSERT_TRUE(header.GetReplySerial() != std::numeric_limits<uint32_t>::max());
+  EXPECT_EQ(header.GetReplySerial(), 1u);
 
-  ASSERT_TRUE(header.GetSignature().has_value());
-  EXPECT_EQ(header.GetSignature().value(), Signature("s"));
+  EXPECT_FALSE(header.GetSignature().empty());
+  EXPECT_EQ(header.GetSignature(), Signature("s"));
 
   // Raw body bytes, and the same bytes decoded through the
   // unmarshalling path using the signature we just read out of the
   // header -- ties this back to the UnmarshalDBusType tests.
   std::vector<byte> expectedBody{0x05, 0x00, 0x00, 0x00, ':', '1', '.', '4', '2', 0x00};
   EXPECT_EQ((std::vector<byte>(message.GetMessageBody().begin(), message.GetMessageBody().end())), expectedBody);
-  EXPECT_EQ(UnmarshalDBusType<std::string>(message.GetMessageBody(), header.GetSignature()->GetSignature()), ":1.42");
+  EXPECT_EQ(UnmarshalDBusType<std::string>(message.GetMessageBody(), header.GetSignature().GetSignature()), ":1.42");
 }
 
 // ---------------------------------------------------------------------

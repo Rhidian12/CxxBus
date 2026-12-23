@@ -161,7 +161,7 @@ namespace cxxbus
         {
           std::array<byte, SMALL_BUFFER_SIZE> buff{};
           std::memcpy(buff.data(), &value, sizeof(std::remove_cvref_t<T>));
-          variant.m_variantData.emplace<VariantData>(std::string{GetTypeSignature<std::remove_cvref_t<T>>()},
+          variant.m_variantData.emplace<VariantData>(Signature{std::string{GetTypeSignature<std::remove_cvref_t<T>>()}},
                                                      GetAlignmentOfDBusType<std::remove_cvref_t<T>>(), std::move(buff),
                                                      &vTableInstance<T>);
 
@@ -195,7 +195,7 @@ namespace cxxbus
             std::memcpy(buff.data(), value.data(), length);
           }
 
-          variant.m_variantData.emplace<VariantData>(std::string{GetTypeSignature<std::remove_cvref_t<T>>()},
+          variant.m_variantData.emplace<VariantData>(Signature{std::string{GetTypeSignature<std::remove_cvref_t<T>>()}},
                                                      GetAlignmentOfDBusType<std::remove_cvref_t<T>>(), std::move(buff),
                                                      &vTableInstance<char const*, std::remove_cvref_t<T>>);
 
@@ -204,9 +204,10 @@ namespace cxxbus
       }
 
       // Nested variants don't get optimized
-      variant.m_variantData.emplace<VariantData>(
-          std::string{GetTypeSignature<std::remove_cvref_t<T>>()}, GetAlignmentOfDBusType<std::remove_cvref_t<T>>(),
-          std::make_shared<std::decay_t<T>>(std::forward<T>(value)), &vTableInstance<T>);
+      variant.m_variantData.emplace<VariantData>(Signature{std::string{GetTypeSignature<std::remove_cvref_t<T>>()}},
+                                                 GetAlignmentOfDBusType<std::remove_cvref_t<T>>(),
+                                                 std::make_shared<std::decay_t<T>>(std::forward<T>(value)),
+                                                 &vTableInstance<T>);
       return variant;
     }
 
@@ -396,7 +397,7 @@ namespace cxxbus
 
         std::array<byte, SMALL_BUFFER_SIZE> buff{};
         std::memcpy(buff.data(), &value, sizeof(std::remove_cvref_t<T>));
-        variant.m_variantData.emplace<VariantData>(std::string{GetTypeSignature<std::remove_cvref_t<T>>()},
+        variant.m_variantData.emplace<VariantData>(Signature{std::string{GetTypeSignature<std::remove_cvref_t<T>>()}},
                                                    std::move(buff), &vTableInstance<T>,
                                                    GetAlignmentOfDBusType<std::remove_cvref_t<T>>());
 
@@ -405,10 +406,14 @@ namespace cxxbus
       else if constexpr (IsDBusBasicStringlikeType<T>)
       {
         variant.m_variantData.emplace<VariantData>(
-            std::string{GetTypeSignature<std::remove_cvref_t<T>>()}, std::string_view{value},
+            Signature{std::string{GetTypeSignature<std::remove_cvref_t<T>>()}}, std::string_view{value},
             &vTableInstance<char const*, std::remove_cvref_t<T>>, GetAlignmentOfDBusType<std::remove_cvref_t<T>>());
 
         return variant;
+      }
+      else
+      {
+        static_assert(false, "FastVariant could not be created");
       }
     }
 
@@ -578,7 +583,8 @@ namespace cxxbus
 
     size_t const size{str.size()};
 
-    if constexpr (IsString<T> || std::is_same_v<T, ObjectPath> || std::is_same_v<T, DBusInterfaceName>)
+    if constexpr (IsString<T> || std::is_same_v<T, ObjectPath> || std::is_same_v<T, DBusInterfaceName> ||
+                  std::is_same_v<T, ObjectPathView> || std::is_same_v<T, DBusInterfaceNameView>)
     {
       // Encode the length as a uint32_t
       MarshalBasicFixedType(static_cast<uint32_t>(size), dbusType);
@@ -874,11 +880,11 @@ namespace cxxbus
   }
 
   template <IsDBusBasicStringlikeType T>
-    requires(!std::is_same_v<T, std::string_view>)
   T UnmarshalDBusBasicStringlikeType(std::span<byte const> dbusType, uint32_t& arrPointer)
   {
     uint32_t strLength{};
-    if constexpr (IsString<T> || std::is_same_v<T, ObjectPath> || std::is_same_v<T, DBusInterfaceName>)
+    if constexpr (IsString<T> || std::is_same_v<T, ObjectPath> || std::is_same_v<T, DBusInterfaceName> ||
+                  std::is_same_v<T, ObjectPathView> || std::is_same_v<T, DBusInterfaceNameView>)
     {
       strLength = UnmarshalDBusBasicFixedType<uint32_t>(dbusType, arrPointer);
     }
@@ -896,19 +902,12 @@ namespace cxxbus
                       ConstexprTypeName<T>(), strLength, dbusType.size(), dbusType.size() - arrPointer)};
     }
 
-    std::string str{reinterpret_cast<char const*>(dbusType.data()) + arrPointer, strLength};
+    T str{reinterpret_cast<char const*>(dbusType.data()) + arrPointer, strLength};
 
     // + 1 to also skip the null terminator
     arrPointer += strLength + 1;
 
-    if constexpr (IsString<T>)
-    {
-      return str;
-    }
-    else
-    {
-      return T{std::move(str)};
-    }
+    return str;
   }
 
   template <IsDBusMultipleCompleteTypes T, size_t I, size_t MaxI>

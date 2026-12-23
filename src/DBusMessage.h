@@ -129,7 +129,7 @@ namespace cxxbus
     template <typename Self, typename TValue>
     auto&& Parameter(this Self&& self, TValue&& value)
     {
-      self.m_signature = std::string{GetTypeSignature<std::remove_cvref_t<TValue>>()};
+      self.m_signature = Signature{std::string{GetTypeSignature<std::remove_cvref_t<TValue>>()}};
       self.m_messageBody = std::move(MarshalDBusType<TValue>(std::forward<TValue>(value)));
 
       return std::forward<Self>(self);

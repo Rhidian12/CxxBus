@@ -28,9 +28,10 @@
 #include <cassert>
 #include <cstdint>
 #include <format>
-#include <optional>
+#include <limits>
 #include <string>
-#include <vector>
+#include <string_view>
+#include <variant>
 
 #include "DBus.h"
 #include "DBusTypes.h"
@@ -40,6 +41,17 @@ namespace cxxbus
 {
   namespace
   {
+    template <typename T, typename U>
+    T GetFromVariant(U const& variant, T errValue)
+    {
+      if (std::holds_alternative<T>(variant))
+      {
+        return std::get<T>(variant);
+      }
+
+      return T{errValue};
+    }
+
     DBusMessageHeader::ReplyData UnmarshalDBusHeader(std::span<byte const> dbusMessage, uint32_t serial,
                                                      DBusMessageType messageType, uint32_t headerFieldLength,
                                                      uint32_t messageLength)
@@ -51,148 +63,103 @@ namespace cxxbus
       }
 
       uint32_t arrPointer{FIRST_HEADER_PART_SIZE - sizeof(uint32_t)};
-      std::vector<std::tuple<uint8_t, FastVariant>> headerFields =
-          UnmarshalDBusType<std::vector<std::tuple<uint8_t, FastVariant>>>(dbusMessage, "a(yv)", arrPointer);
 
-      auto const signatureIt = std::ranges::find_if(
-          headerFields, [](std::tuple<uint8_t, FastVariant> const& data)
-          { return static_cast<HeaderFieldCode>(std::get<0>(data)) == HeaderFieldCode::SIGNATURE; });
-      if (signatureIt == headerFields.cend())
+      std::array<std::variant<std::monostate, std::string_view, DBusInterfaceNameView, ObjectPathView, SignatureView,
+                              uint32_t>,
+                 9>
+          headerFields{};  // 10 header fields including 'INVALID' which we don't care about
+
+      uint32_t const arrLength{UnmarshalDBusType<uint32_t>(dbusMessage, "u", arrPointer)};
+
+      // Parse the header fields as we go rather than later having to search through our array
+      while (true)
       {
-        // No signature provided, so this means our message MUST be empty
-        if (messageLength != 0) [[unlikely]]
+        auto const [code, data] = UnmarshalDBusType<std::tuple<uint8_t, FastVariant>>(dbusMessage, "(yv)", arrPointer);
+        switch (static_cast<HeaderFieldCode>(code))
         {
-          throw DBusMalformedInputError{
-              "Incoming DBus message did not specify a signature while providing a non-zero body."};
+          case HeaderFieldCode::DESTINATION:
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<std::string_view>();
+            break;
+          case HeaderFieldCode::ERROR_NAME:
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<std::string_view>();
+            break;
+          case HeaderFieldCode::INTERFACE:
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<DBusInterfaceNameView>();
+            break;
+          case HeaderFieldCode::MEMBER:
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<std::string_view>();
+            break;
+          case HeaderFieldCode::PATH:
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<ObjectPathView>();
+            break;
+          case HeaderFieldCode::REPLY_SERIAL:
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<uint32_t>();
+            break;
+          case HeaderFieldCode::SENDER:
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<std::string_view>();
+            break;
+          case HeaderFieldCode::SIGNATURE:
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<SignatureView>();
+            break;
+          case HeaderFieldCode::UNIX_FDS:
+            // TODO: Not used yet ...
+            break;
+          case HeaderFieldCode::INVALID:
+          case HeaderFieldCode::NONE:
+            LOG_ERROR(LOGGER, "DBus Message contains an invalid header field code: {}", code);
+            throw DBusMalformedInputError{std::format("DBus message contains an invalid header field code: {}", code)};
+            break;
+        }
+
+        AddPaddingToSize(arrPointer, 8);  // Structs are always aligned to 8-byte boundaries
+        if ((arrPointer - FIRST_HEADER_PART_SIZE) >= arrLength)
+        {
+          break;
         }
       }
 
-      auto const serialIt = std::ranges::find_if(
-          headerFields, [](std::tuple<uint8_t, FastVariant> const& data)
-          { return static_cast<HeaderFieldCode>(std::get<0>(data)) == HeaderFieldCode::REPLY_SERIAL; });
-      if (serialIt == headerFields.cend())
+      for (auto const& [index, field] : std::views::enumerate(HEADER_FIELDS))
       {
-        auto const requiredHeaderFieldIt = std::ranges::find_if(
-            HEADER_FIELDS, [](HeaderField const& field) { return field.decimalCode == HeaderFieldCode::REPLY_SERIAL; });
-        assert(requiredHeaderFieldIt != std::ranges::end(HEADER_FIELDS));
-        if (std::ranges::contains(requiredHeaderFieldIt->requiredMessageType, messageType))
+        // if (field.requiredMessageType[0] == messageType || field.requiredMessageType[1] == messageType)
+        if (std::ranges::contains(field.requiredMessageType, messageType) && headerFields[index - 1].index() == 0)
         {
-          throw DBusMalformedInputError{"Incoming DBus message is missing the required 'REPLY_SERIAL' header field"};
+          // This field is required for this type of message but the headerfield was not provided
+          LOG_ERROR(LOGGER, "Incoming DBus message is missing the required '{}' header field",
+                    magic_enum::enum_name(field.decimalCode));
+          throw DBusMalformedInputError{std::format("Incoming DBus message is missing the required '{}' header field",
+                                                    magic_enum::enum_name(field.decimalCode))};
         }
       }
 
-      auto const objectPathIt =
-          std::ranges::find_if(headerFields, [](std::tuple<uint8_t, FastVariant> const& data)
-                               { return static_cast<HeaderFieldCode>(std::get<0>(data)) == HeaderFieldCode::PATH; });
-      if (objectPathIt == headerFields.cend())
+      // Specific check for SIGNATURE, it is non-optional if the message body has a non-zero length
+      if (messageLength != 0 && headerFields[static_cast<uint8_t>(HeaderFieldCode::SIGNATURE) - 1].index() == 0)
       {
-        auto const requiredHeaderFieldIt = std::ranges::find_if(
-            HEADER_FIELDS, [](HeaderField const& field) { return field.decimalCode == HeaderFieldCode::PATH; });
-        assert(requiredHeaderFieldIt != std::ranges::end(HEADER_FIELDS));
-        if (std::ranges::contains(requiredHeaderFieldIt->requiredMessageType, messageType))
-        {
-          throw DBusMalformedInputError{"Incoming DBus message is missing the required 'PATH' header field"};
-        }
+        LOG_ERROR(LOGGER, "Incoming DBus message did not specify a Signature while providing a non-zero body");
+        throw DBusMalformedInputError{
+            "Incoming DBus message did not specify a signature while providing a non-zero body."};
       }
 
-      auto const interfaceIt = std::ranges::find_if(
-          headerFields, [](std::tuple<uint8_t, FastVariant> const& data)
-          { return static_cast<HeaderFieldCode>(std::get<0>(data)) == HeaderFieldCode::INTERFACE; });
-      if (interfaceIt == headerFields.cend())
-      {
-        auto const requiredHeaderFieldIt = std::ranges::find_if(
-            HEADER_FIELDS, [](HeaderField const& field) { return field.decimalCode == HeaderFieldCode::INTERFACE; });
-        assert(requiredHeaderFieldIt != std::ranges::end(HEADER_FIELDS));
-        if (std::ranges::contains(requiredHeaderFieldIt->requiredMessageType, messageType))
-        {
-          throw DBusMalformedInputError{"Incoming DBus message is missing the required 'INTERFACE' header field"};
-        }
-      }
-
-      auto const memberIt =
-          std::ranges::find_if(headerFields, [](std::tuple<uint8_t, FastVariant> const& data)
-                               { return static_cast<HeaderFieldCode>(std::get<0>(data)) == HeaderFieldCode::MEMBER; });
-      if (memberIt == headerFields.cend())
-      {
-        auto const requiredHeaderFieldIt = std::ranges::find_if(
-            HEADER_FIELDS, [](HeaderField const& field) { return field.decimalCode == HeaderFieldCode::MEMBER; });
-        assert(requiredHeaderFieldIt != std::ranges::end(HEADER_FIELDS));
-        if (std::ranges::contains(requiredHeaderFieldIt->requiredMessageType, messageType))
-        {
-          throw DBusMalformedInputError{"Incoming DBus message is missing the required 'MEMBER' header field"};
-        }
-      }
-
-      auto const senderIt =
-          std::ranges::find_if(headerFields, [](std::tuple<uint8_t, FastVariant> const& data)
-                               { return static_cast<HeaderFieldCode>(std::get<0>(data)) == HeaderFieldCode::SENDER; });
-      if (senderIt == headerFields.cend())
-      {
-        auto const requiredHeaderFieldIt = std::ranges::find_if(
-            HEADER_FIELDS, [](HeaderField const& field) { return field.decimalCode == HeaderFieldCode::SENDER; });
-        assert(requiredHeaderFieldIt != std::ranges::end(HEADER_FIELDS));
-        if (std::ranges::contains(requiredHeaderFieldIt->requiredMessageType, messageType))
-        {
-          throw DBusMalformedInputError{"Incoming DBus message is missing the required 'SENDER' header field"};
-        }
-      }
-
-      auto const destinationIt = std::ranges::find_if(
-          headerFields, [](std::tuple<uint8_t, FastVariant> const& data)
-          { return static_cast<HeaderFieldCode>(std::get<0>(data)) == HeaderFieldCode::DESTINATION; });
-      if (destinationIt == headerFields.cend())
-      {
-        auto const requiredHeaderFieldIt = std::ranges::find_if(
-            HEADER_FIELDS, [](HeaderField const& field) { return field.decimalCode == HeaderFieldCode::DESTINATION; });
-        assert(requiredHeaderFieldIt != std::ranges::end(HEADER_FIELDS));
-        if (std::ranges::contains(requiredHeaderFieldIt->requiredMessageType, messageType))
-        {
-          throw DBusMalformedInputError{"Incoming DBus message is missing the required 'DESTINATION' header field"};
-        }
-      }
-
-      auto const errorNameIt = std::ranges::find_if(
-          headerFields, [](std::tuple<uint8_t, FastVariant> const& data)
-          { return static_cast<HeaderFieldCode>(std::get<0>(data)) == HeaderFieldCode::ERROR_NAME; });
-      if (errorNameIt == headerFields.cend())
-      {
-        auto const requiredHeaderFieldIt = std::ranges::find_if(
-            HEADER_FIELDS, [](HeaderField const& field) { return field.decimalCode == HeaderFieldCode::ERROR_NAME; });
-        assert(requiredHeaderFieldIt != std::ranges::end(HEADER_FIELDS));
-        if (std::ranges::contains(requiredHeaderFieldIt->requiredMessageType, messageType))
-        {
-          throw DBusMalformedInputError{"Incoming DBus message is missing the required 'ERROR_NAME' header field"};
-        }
-      }
-
-      return {.serial = serial,
-              .replySerial = serialIt == headerFields.cend()
-                                 ? std::nullopt
-                                 : std::optional{std::get<1>(*serialIt).UnmarshalData<uint32_t>()},
-              .messageType = messageType,
-              .objectPath = objectPathIt == headerFields.cend()
-                                ? std::nullopt
-                                : std::optional{std::get<1>(*objectPathIt).UnmarshalData<ObjectPath>()},
-              .interface = interfaceIt == headerFields.cend()
-                               ? std::nullopt
-                               : std::optional{std::get<1>(*interfaceIt).UnmarshalData<DBusInterfaceName>()},
-              .member = memberIt == headerFields.cend()
-                            ? std::nullopt
-                            : std::optional{std::get<1>(*memberIt).UnmarshalData<std::string>()},
-              .errorName = errorNameIt == headerFields.cend()
-                               ? std::nullopt
-                               : std::optional{std::get<1>(*errorNameIt).UnmarshalData<std::string>()},
-              .signature = signatureIt == headerFields.cend()
-                               ? std::nullopt
-                               : std::optional{std::get<1>(*signatureIt).UnmarshalData<Signature>()},
-              .sender = senderIt == headerFields.cend()
-                            ? std::nullopt
-                            : std::optional{std::get<1>(*senderIt).UnmarshalData<std::string>()},
-              .destination = destinationIt == headerFields.cend()
-                                 ? std::nullopt
-                                 : std::optional{std::get<1>(*destinationIt).UnmarshalData<std::string>()},
-              .messageLength = messageLength,
-              .headerFieldLength = headerFieldLength};
+      return {
+          .serial = serial,
+          .replySerial = GetFromVariant<uint32_t>(headerFields[static_cast<uint8_t>(HeaderFieldCode::REPLY_SERIAL) - 1],
+                                                  std::numeric_limits<uint32_t>::max()),
+          .messageType = messageType,
+          .objectPath = GetFromVariant<ObjectPathView>(headerFields[static_cast<uint8_t>(HeaderFieldCode::PATH) - 1],
+                                                       ObjectPathView{""}),
+          .interface = GetFromVariant<DBusInterfaceNameView>(
+              headerFields[static_cast<uint8_t>(HeaderFieldCode::INTERFACE) - 1], DBusInterfaceNameView{""}),
+          .member =
+              GetFromVariant<std::string_view>(headerFields[static_cast<uint8_t>(HeaderFieldCode::MEMBER) - 1], ""),
+          .errorName =
+              GetFromVariant<std::string_view>(headerFields[static_cast<uint8_t>(HeaderFieldCode::ERROR_NAME) - 1], ""),
+          .signature = GetFromVariant<SignatureView>(headerFields[static_cast<uint8_t>(HeaderFieldCode::SIGNATURE) - 1],
+                                                     SignatureView{""}),
+          .sender =
+              GetFromVariant<std::string_view>(headerFields[static_cast<uint8_t>(HeaderFieldCode::SENDER) - 1], ""),
+          .destination = GetFromVariant<std::string_view>(
+              headerFields[static_cast<uint8_t>(HeaderFieldCode::DESTINATION) - 1], ""),
+          .messageLength = messageLength,
+          .headerFieldLength = headerFieldLength};
     }
   }  // namespace
 
@@ -207,7 +174,7 @@ namespace cxxbus
     return m_data.serial;
   }
 
-  std::optional<uint32_t> const& DBusMessageHeader::GetReplySerial() const
+  uint32_t DBusMessageHeader::GetReplySerial() const
   {
     return m_data.replySerial;
   }
@@ -227,37 +194,37 @@ namespace cxxbus
     return m_data.messageLength;
   }
 
-  std::optional<Signature> const& DBusMessageHeader::GetSignature() const
+  Signature DBusMessageHeader::GetSignature() const
   {
-    return m_data.signature;
+    return Signature{m_data.signature};
   }
 
-  std::optional<ObjectPath> const& DBusMessageHeader::GetObjectPath() const
+  ObjectPath DBusMessageHeader::GetObjectPath() const
   {
-    return m_data.objectPath;
+    return ObjectPath{m_data.objectPath};
   }
 
-  std::optional<DBusInterfaceName> const& DBusMessageHeader::GetInterface() const
+  DBusInterfaceName DBusMessageHeader::GetInterface() const
   {
-    return m_data.interface;
+    return DBusInterfaceName{m_data.interface};
   }
 
-  std::optional<std::string> const& DBusMessageHeader::GetMember() const
+  std::string_view DBusMessageHeader::GetMember() const
   {
     return m_data.member;
   }
 
-  std::optional<std::string> const& DBusMessageHeader::GetSender() const
+  std::string_view DBusMessageHeader::GetSender() const
   {
     return m_data.sender;
   }
 
-  std::optional<std::string> const& DBusMessageHeader::GetDestination() const
+  std::string_view DBusMessageHeader::GetDestination() const
   {
     return m_data.destination;
   }
 
-  std::optional<std::string> const& DBusMessageHeader::GetErrorName() const
+  std::string_view DBusMessageHeader::GetErrorName() const
   {
     return m_data.errorName;
   }
@@ -291,10 +258,15 @@ namespace cxxbus
     MessageBuffer fullMessage{AllocateMessageBuffer(m_bodyOffset + m_header.GetMessageLength(), capacity)};
     std::memcpy(fullMessage.get(), m_fullMessage.get(), m_bodyOffset + m_header.GetMessageLength());
 
-    return IncomingDBusMessage{m_header, std::move(fullMessage), m_bodyOffset};
+    return IncomingDBusMessage{
+        DBusMessageHeader{std::span<byte const>{fullMessage.get(), fullMessage.get() + FIRST_HEADER_PART_SIZE +
+                                                                       m_header.m_data.headerFieldLength},
+                          m_header.m_data.serial, m_header.m_data.messageType, m_header.m_data.headerFieldLength,
+                          m_header.m_data.messageLength},
+        std::move(fullMessage), m_bodyOffset};
   }
 
-  std::optional<std::string> const& IncomingDBusMessage::GetMember() const
+  std::string_view IncomingDBusMessage::GetMember() const
   {
     return m_header.GetMember();
   }
@@ -304,7 +276,7 @@ namespace cxxbus
     return m_header.GetSerial();
   }
 
-  std::optional<std::string> const& IncomingDBusMessage::GetSender() const
+  std::string_view IncomingDBusMessage::GetSender() const
   {
     return m_header.GetSender();
   }
@@ -314,7 +286,7 @@ namespace cxxbus
     return m_header;
   }
 
-  std::optional<Signature> const& IncomingDBusMessage::GetSignature() const
+  Signature IncomingDBusMessage::GetSignature() const
   {
     return m_header.GetSignature();
   }
@@ -339,13 +311,14 @@ namespace cxxbus
     std::string info{std::format(
         "IncomingDBusMessage Info: Message Type: {}, Method: {}, Path: {}, Interface: {}, Destination: {}, Signature: "
         "{}, Error Name: {}, Reply Serial: {}",
-        magic_enum::enum_name(m_header.GetMessageType()), m_header.GetMember().value_or("N/A"),
-        m_header.GetObjectPath().has_value() ? m_header.GetObjectPath()->GetPath() : "N/A",
-        m_header.GetInterface().has_value() ? m_header.GetInterface()->GetName() : "N/A",
-        m_header.GetDestination().value_or("N/A"),
-        m_header.GetSignature().has_value() ? m_header.GetSignature()->GetSignature() : "N/A",
-        m_header.GetErrorName().value_or("N/A"),
-        m_header.GetReplySerial().has_value() ? std::to_string(*m_header.GetReplySerial()) : "N/A")};
+        magic_enum::enum_name(m_header.GetMessageType()), !m_header.GetMember().empty() ? m_header.GetMember() : "N/A",
+        !m_header.m_data.objectPath.empty() ? m_header.GetObjectPath().GetPath() : "N/A",
+        !m_header.m_data.interface.empty() ? m_header.GetInterface().GetName() : "N/A",
+        !m_header.GetDestination().empty() ? m_header.GetDestination() : "N/A",
+        !m_header.GetSignature().empty() ? m_header.GetSignature().GetSignature() : "N/A",
+        !m_header.GetErrorName().empty() ? m_header.GetErrorName() : "N/A",
+        m_header.GetReplySerial() != std::numeric_limits<uint32_t>::max() ? std::to_string(m_header.GetReplySerial())
+                                                                          : "N/A")};
 
     return info;
   }

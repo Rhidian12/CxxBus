@@ -429,8 +429,7 @@ namespace cxxbus
     {
       uint32_t pointer{};
       uint8_t argIndex{};
-      WalkSignature(*message.GetHeader().GetSignature(), message.GetMessageBody(), pointer, argIndex, stringArgs,
-                    objectPathArgs);
+      WalkSignature(message.GetSignature(), message.GetMessageBody(), pointer, argIndex, stringArgs, objectPathArgs);
     }
 
     for (ArgInfo const& argInfo : m_args)
@@ -453,12 +452,12 @@ namespace cxxbus
 
     if (m_pathNamespace.has_value())
     {
-      if (!header.GetObjectPath().has_value())
+      if (header.GetObjectPath().empty())
       {
         return false;
       }
 
-      matches &= header.GetObjectPath()->GetPath().contains(m_pathNamespace->GetPath());
+      matches &= header.GetObjectPath().GetPath().contains(m_pathNamespace->GetPath());
     }
 
     for (ArgInfo const& argInfo : m_argPaths)

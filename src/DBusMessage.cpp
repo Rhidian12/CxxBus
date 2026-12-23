@@ -115,7 +115,7 @@ namespace cxxbus
             variant = FastVariant::Create(errorName.value());
             break;
           case HeaderFieldCode::PATH:
-            if (!objectPath.has_value() || objectPath->Empty())
+            if (!objectPath.has_value() || objectPath->empty())
             {
               throw DBusSerializationError{
                   std::format("Path is required for message type {}", magic_enum::enum_name(msgType))};
@@ -139,7 +139,7 @@ namespace cxxbus
             variant = FastVariant::Create(*method);
             break;
           case HeaderFieldCode::SIGNATURE:
-            if (!signature.has_value() || signature->Empty())
+            if (!signature.has_value() || signature->empty())
             {
               throw DBusSerializationError{std::format("Signature is required for message type {} with non-empty body",
                                                        magic_enum::enum_name(msgType))};
@@ -181,7 +181,7 @@ namespace cxxbus
               static_cast<uint32_t>(messageBody.size()),             // Length of the message body in bytes
               serial,                                                // Serial as u32
               std::move(headerFields)                                // Our array of header fields
-          };
+      };
 
       std::vector<byte> dbusMessage{MarshalDBusType(header)};
       ApplyPadding(dbusMessage, MESSAGE_HEADER_PADDING);
