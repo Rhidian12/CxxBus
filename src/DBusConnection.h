@@ -102,6 +102,12 @@ namespace cxxbus
     ALREADY_OWNER = 0x04
   };
 
+  struct DBusConnectionOptions
+  {
+    std::optional<DBusWellKnownName> wellKnownNameToRequest{};
+    bool negotiateUnixFDs{};
+  };
+
   class InvalidAddressError : public std::runtime_error
   {
    public:
@@ -189,8 +195,7 @@ namespace cxxbus
    private:
     boost::asio::awaitable<void> AuthenticateDBusConnectionImpl();
     boost::asio::awaitable<void> ReceiveDBusAuthImpl();
-    boost::asio::awaitable<void> Connect(std::optional<BusType> busType,
-                                         std::optional<DBusWellKnownName> wellKnownNameToRequest,
+    boost::asio::awaitable<void> Connect(std::optional<BusType> busType, DBusConnectionOptions options,
                                          std::optional<std::string> address);
     boost::asio::awaitable<void> SetupServer();
     boost::asio::awaitable<void> SendLoop();
@@ -248,14 +253,14 @@ namespace cxxbus
     // after connecting.
     // The environment variables 'DBUS_SESSION_BUS_ADDRESS' or 'DBUS_SYSTEM_BUS_ADDRESS' are read out depending on the
     // provided `busType` parameter.
-    static boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl>> ConnectToBus(
-        boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType);
+    static boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl>> ConnectToBus(boost::asio::io_context& ioService,
+                                                                                    BusType busType,
+                                                                                    DBusConnectionOptions options = {});
     static std::shared_ptr<DBusConnectionImpl> ConnectToBusDetached(
-        boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName,
-        std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType);
-    static std::shared_ptr<DBusConnectionImpl> ConnectToBusSync(boost::asio::io_context& ioService,
-                                                                std::optional<DBusWellKnownName> wellKnownName,
-                                                                BusType busType);
+        boost::asio::io_context& ioService, BusType busType,
+        std::function<boost::asio::awaitable<void>()> onConnectedCallback, DBusConnectionOptions options = {});
+    static std::shared_ptr<DBusConnectionImpl> ConnectToBusSync(boost::asio::io_context& ioService, BusType busType,
+                                                                DBusConnectionOptions options = {});
 
     // Start a DBus P2P (peer-to-peer) server on the provided *listenable* address.
     // A unix socket will be spawned on the provided address on which a client can connect.
@@ -267,7 +272,8 @@ namespace cxxbus
     // Connect to a DBus P2P (peer-to-peer) server on the provided *connectable* address.
     // (https://dbus.freedesktop.org/doc/dbus-specification.html#addresses:~:text=test2-,Some,address%2E,-Some)
     static boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl>> ConnectP2P(boost::asio::io_context& ioService,
-                                                                                  std::string address);
+                                                                                  std::string address,
+                                                                                  DBusConnectionOptions options = {});
 
     // Receive messages on a specific object path
     boost::asio::awaitable<void> RegisterObjectPathHandler(

@@ -51,8 +51,9 @@ TEST_F(SyncDBusConnectionTestSuite, TestIntrospectingDBusDaemon)
 {
   coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    auto conn = MultithreadedDBusConnection::ConnectToBusSync(ioService, DBusWellKnownName{"com.dbus.CxxTest"},
-                                                              BusType::SESSION);
+    auto conn = MultithreadedDBusConnection::ConnectToBusSync(
+        ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     auto threadID = std::this_thread::get_id();
     auto reply = conn->SendMessageSync(DBusMessage::Method("Introspect", ObjectPath{"/org/freedesktop/DBus"})
                                            .Interface(DBusInterfaceName{"org.freedesktop.DBus.Introspectable"})
@@ -371,8 +372,9 @@ TEST_F(SyncDBusConnectionTestSuite, TestMethodCall)
 {
   coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    auto conn = MultithreadedDBusConnection::ConnectToBusSync(ioService, DBusWellKnownName{"com.dbus.CxxTest"},
-                                                              BusType::SESSION);
+    auto conn = MultithreadedDBusConnection::ConnectToBusSync(
+        ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     auto reply = conn->SendMessageSync(DBusMessage::Method("NameHasOwner", ObjectPath{"/org/freedesktop/DBus"})
                                            .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
                                            .Destination("org.freedesktop.DBus")
@@ -390,8 +392,9 @@ TEST_F(SyncDBusConnectionTestSuite, TestMatchRule)
 {
   coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    auto conn = MultithreadedDBusConnection::ConnectToBusSync(ioService, DBusWellKnownName{"com.dbus.CxxTest"},
-                                                              BusType::SESSION);
+    auto conn = MultithreadedDBusConnection::ConnectToBusSync(
+        ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
 
     bool extensiveMatchRuleTriggered{};
     bool simpleMatchRuleTriggered{};
@@ -453,8 +456,9 @@ TEST_F(SyncDBusConnectionTestSuite, TestGettingErrors)
 {
   coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    auto conn = MultithreadedDBusConnection::ConnectToBusSync(ioService, DBusWellKnownName{"com.dbus.CxxTest"},
-                                                              BusType::SESSION);
+    auto conn = MultithreadedDBusConnection::ConnectToBusSync(
+        ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     DBusMessage message{DBusMessage::Method("RequestName", ObjectPath{"/org/freedesktop/DBus"})
                             .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
                             .Destination("org.freedesktop.DBus")
@@ -483,10 +487,12 @@ TEST_F(SyncDBusConnectionTestSuite, TestEmittingSignal)
 {
   coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    auto conn = MultithreadedDBusConnection::ConnectToBusSync(ioService, DBusWellKnownName{"com.dbus.CxxTest"},
-                                                              BusType::SESSION);
-    auto conn2 = MultithreadedDBusConnection::ConnectToBusSync(ioService, DBusWellKnownName{"com.dbus.CxxTest2"},
-                                                               BusType::SESSION);
+    auto conn = MultithreadedDBusConnection::ConnectToBusSync(
+        ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = MultithreadedDBusConnection::ConnectToBusSync(
+        ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"}});
 
     std::shared_ptr<bool> signalEmitted{std::make_shared<bool>()};
     std::shared_ptr<boost::asio::experimental::channel<void(boost::system::error_code)>> chann{
@@ -518,15 +524,17 @@ TEST_F(SyncDBusConnectionTestSuite, TestSyncDBusConnectionsCallingEachotherInSam
 {
   coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    auto conn = MultithreadedDBusConnection::ConnectToBusSync(ioService, DBusWellKnownName{"com.dbus.CxxTest"},
-                                                              BusType::SESSION);
+    auto conn = MultithreadedDBusConnection::ConnectToBusSync(
+        ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
 
     std::shared_ptr<boost::asio::io_context> ioService2{std::make_shared<boost::asio::io_context>()};
     auto workGuard =
         std::make_unique<boost::asio::executor_work_guard<typename boost::asio::io_context::executor_type>>(
             boost::asio::make_work_guard(*ioService2));
-    auto conn2 = MultithreadedDBusConnection::ConnectToBusSync(*ioService2, DBusWellKnownName{"com.dbus.CxxTest2"},
-                                                               BusType::SESSION);
+    auto conn2 = MultithreadedDBusConnection::ConnectToBusSync(
+        *ioService2, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"}});
     std::shared_ptr<bool> messageReceived = std::make_shared<bool>(false);
     std::promise<void> ready;
 

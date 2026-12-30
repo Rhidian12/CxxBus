@@ -128,19 +128,19 @@ namespace cxxbus
 
   template <bool SingleThreaded>
   boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>>
-  DBusConnectionImpl<SingleThreaded>::ConnectToBus(boost::asio::io_context& userIOContext,
-                                                   std::optional<DBusWellKnownName> wellKnownName, BusType busType)
+  DBusConnectionImpl<SingleThreaded>::ConnectToBus(boost::asio::io_context& userIOContext, BusType busType,
+                                                   DBusConnectionOptions options /* = {} */)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(userIOContext)};
 
     if constexpr (SingleThreaded)
     {
-      co_await conn->Connect(busType, std::move(wellKnownName), std::nullopt);
+      co_await conn->Connect(busType, std::move(options), std::nullopt);
     }
     else
     {
       co_await boost::asio::co_spawn(conn->m_state->activeContext,
-                                     conn->Connect(busType, std::move(wellKnownName), std::nullopt),
+                                     conn->Connect(busType, std::move(options), std::nullopt),
                                      boost::asio::use_awaitable);
     }
 
@@ -149,12 +149,12 @@ namespace cxxbus
 
   template <bool SingleThreaded>
   std::shared_ptr<DBusConnectionImpl<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::ConnectToBusDetached(
-      boost::asio::io_context& userIOContext, std::optional<DBusWellKnownName> wellKnownName,
-      std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType)
+      boost::asio::io_context& userIOContext, BusType busType,
+      std::function<boost::asio::awaitable<void>()> onConnectedCallback, DBusConnectionOptions options /* = {} */)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(userIOContext)};
 
-    boost::asio::co_spawn(conn->m_state->activeContext, conn->Connect(busType, std::move(wellKnownName), std::nullopt),
+    boost::asio::co_spawn(conn->m_state->activeContext, conn->Connect(busType, std::move(options), std::nullopt),
                           [&userIOContext, cb = std::move(onConnectedCallback)](std::exception_ptr e)
                           {
                             if (e)
@@ -173,12 +173,12 @@ namespace cxxbus
 
   template <bool SingleThreaded>
   std::shared_ptr<DBusConnectionImpl<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::ConnectToBusSync(
-      boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType)
+      boost::asio::io_context& ioService, BusType busType, DBusConnectionOptions options /* = {} */)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(ioService)};
     WaitOnAsyncWork<void>(*conn->m_state->strand,
-                          [conn, busType, wellKnownName = std::move(wellKnownName)]() -> boost::asio::awaitable<void>
-                          { return conn->Connect(busType, std::move(wellKnownName), std::nullopt); });
+                          [conn, busType, options = std::move(options)]() -> boost::asio::awaitable<void>
+                          { return conn->Connect(busType, std::move(options), std::nullopt); });
 
     return conn;
   }
@@ -221,18 +221,19 @@ namespace cxxbus
 
   template <bool SingleThreaded>
   boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>>
-  DBusConnectionImpl<SingleThreaded>::ConnectP2P(boost::asio::io_context& userIOContext, std::string address)
+  DBusConnectionImpl<SingleThreaded>::ConnectP2P(boost::asio::io_context& userIOContext, std::string address,
+                                                 DBusConnectionOptions options /* = {} */)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(userIOContext)};
 
     if constexpr (SingleThreaded)
     {
-      co_await conn->Connect(std::nullopt, std::nullopt, std::move(address));
+      co_await conn->Connect(std::nullopt, std::move(options), std::move(address));
     }
     else
     {
       co_await boost::asio::co_spawn(conn->m_state->activeContext,
-                                     conn->Connect(std::nullopt, std::nullopt, std::move(address)),
+                                     conn->Connect(std::nullopt, std::move(options), std::move(address)),
                                      boost::asio::use_awaitable);
     }
 
@@ -604,9 +605,9 @@ namespace cxxbus
   }
 
   template <bool SingleThreaded>
-  boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::Connect(
-      std::optional<BusType> busType, std::optional<DBusWellKnownName> wellKnownNameToRequest,
-      std::optional<std::string> address)
+  boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::Connect(std::optional<BusType> busType,
+                                                                           DBusConnectionOptions options,
+                                                                           std::optional<std::string> address)
   {
     LOG_TRACE(LOGGER, "Starting connection coroutine");
     std::weak_ptr<DBusConnectionImpl> weakThis{this->shared_from_this()};
@@ -696,9 +697,9 @@ namespace cxxbus
     co_await m_state->nameCache->SubscribeToNameChanges();
 
     // Now, request a well-known name from the dbus-daemon
-    if (wellKnownNameToRequest.has_value())
+    if (options.wellKnownNameToRequest.has_value())
     {
-      co_await RequestWellKnownName(wellKnownNameToRequest.value(), WellKnownNameFlag::NONE);
+      co_await RequestWellKnownName(options.wellKnownNameToRequest.value(), WellKnownNameFlag::NONE);
     }
 
     co_return;
