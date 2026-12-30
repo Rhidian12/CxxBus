@@ -125,6 +125,21 @@ namespace cxxbus
     }
   }  // namespace
 
+  UnixFD::UnixFD(int32_t fd)
+    : m_fd(fd)
+  {
+  }
+
+  UnixFD::operator int32_t() const noexcept
+  {
+    return m_fd;
+  }
+
+  bool UnixFD::operator==(int32_t const other) const noexcept
+  {
+    return m_fd == other;
+  }
+
   ObjectPath::ObjectPath(std::string path)
     : m_path()
   {

@@ -167,6 +167,18 @@ namespace cxxbus
                                                FastVariant::Create(destination.value())));
       }
 
+      if (signature.has_value())
+      {
+        // TODO: This does not take Variants into account
+        if (uint32_t nrOfUnixFDs{static_cast<uint32_t>(
+                std::count(signature->GetSignature().begin(), signature->GetSignature().end(), 'h'))};
+            nrOfUnixFDs > 0)
+        {
+          headerFields.push_back(
+              std::make_tuple(static_cast<uint8_t>(HeaderFieldCode::UNIX_FDS), FastVariant::Create(nrOfUnixFDs)));
+        }
+      }
+
 #if CXX_UNIT_TESTS
       std::ranges::sort(headerFields, [](auto const& a, auto const& b) { return std::get<0>(a) < std::get<0>(b); });
 #endif  // CXX_UNIT_TESTS
@@ -252,6 +264,11 @@ namespace cxxbus
   std::optional<std::string> const& DBusMessage::GetMember() const
   {
     return m_method;
+  }
+
+  std::vector<UnixFD> const& DBusMessage::GetUnixFDs() const
+  {
+    return m_unixFDs;
   }
 
   std::vector<byte> const& DBusMessage::GetRawData() const

@@ -193,7 +193,7 @@ namespace cxxbus
     boost::asio::io_context& m_userIOContext;
 
    private:
-    boost::asio::awaitable<void> AuthenticateDBusConnectionImpl();
+    boost::asio::awaitable<void> AuthenticateDBusConnectionImpl(DBusConnectionOptions options);
     boost::asio::awaitable<void> ReceiveDBusAuthImpl();
     boost::asio::awaitable<void> Connect(std::optional<BusType> busType, DBusConnectionOptions options,
                                          std::optional<std::string> address);

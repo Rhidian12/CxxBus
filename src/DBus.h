@@ -555,6 +555,9 @@ namespace cxxbus
   template <IsDBusBasicFixedType T>
   void MarshalBasicFixedType(T const& value, std::vector<byte>& dbusType)
   {
+    static_assert(!IsDBusUnixFD<T>,
+                  "UnixFDs should not be marshalled directly, only through 'DBusMessage::Parameter()'");
+
     // Fixed Type
     if constexpr (std::is_same_v<T, bool>)
     {

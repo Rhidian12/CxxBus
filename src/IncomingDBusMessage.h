@@ -25,6 +25,7 @@
 #include <cstdint>
 
 #include "DBus.h"
+#include "DBusConcepts.h"
 #include "DBusTypes.h"
 #include "MessageBuffer.h"
 
@@ -50,6 +51,7 @@ namespace cxxbus
       std::string_view destination;
       uint32_t messageLength;
       uint32_t headerFieldLength;
+      uint32_t nrOfUnixFDs;
 
       bool operator==(ReplyData const&) const noexcept = default;
     };
@@ -75,6 +77,7 @@ namespace cxxbus
     std::string_view GetSender() const;
     std::string_view GetDestination() const;
     std::string_view GetErrorName() const;
+    uint32_t GetNrOfUnixFDs() const;
 
     bool operator==(DBusMessageHeader const&) const noexcept = default;
   };
@@ -85,9 +88,11 @@ namespace cxxbus
     MessageBuffer m_fullMessage;
     DBusMessageHeader m_header;
     uint32_t m_bodyOffset;
+    std::vector<UnixFD> m_unixFDs;
 
    public:
-    IncomingDBusMessage(DBusMessageHeader header, MessageBuffer fullMessage, uint32_t bodyOffset);
+    IncomingDBusMessage(DBusMessageHeader header, MessageBuffer fullMessage, uint32_t bodyOffset,
+                        std::vector<UnixFD>&& unixFDs = {});
     IncomingDBusMessage() = default;  // Must be default constructible for Boost.Asio channels
 
     IncomingDBusMessage(IncomingDBusMessage const&) noexcept = delete;
@@ -106,6 +111,18 @@ namespace cxxbus
     template <IsDBusType T>
     T Get() const
     {
+      // TODO: Just like in 'DBusMessage' this doesn't really make sense
+      // This does not take any container type into account
+      // Do I pass an array of Unix FDs everywhere?
+      // I think that might be the easiest, especially if I default the argument everywhere so I don't have to change
+      // all the callsites but how would I get the data out of it then? References can't have default arguments.
+      // Changing the return type means changing all call sites ... Maybe I just bite the bullet? I don't see a way
+      // around it tbh and 'UnmarshalDBusType' is not meant to be public API anyway
+      if constexpr (IsDBusUnixFD<std::decay_t<T>>)
+      {
+        return m_unixFDs.front();
+      }
+
       return UnmarshalDBusType<T>(GetMessageBody(), m_header.GetSignature().GetSignature());
     }
 

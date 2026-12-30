@@ -189,6 +189,10 @@ namespace cxxbus
     {
       return ConstexprString<1>{"d"};
     }
+    else if constexpr (std::is_same_v<T, UnixFD>)
+    {
+      return ConstexprString<1>{"h"};
+    }
     else if constexpr (IsString<T> || std::same_as<T, DBusInterfaceName> || std::same_as<T, DBusInterfaceNameView>)
     {
       return ConstexprString<1>{"s"};

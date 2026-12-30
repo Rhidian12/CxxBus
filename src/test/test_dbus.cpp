@@ -11,6 +11,7 @@
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/system/detail/error_code.hpp>
 #include <cstdint>
+#include <cstdio>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -1375,7 +1376,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestP2PMessaging)
     auto server{TypeParam::Listen(this->ioService, "/tmp")};
 
     this->conn = co_await TypeParam::ConnectP2P(this->ioService, server->GetEndpoint());
+
+    LOG_DEBUG(LOGGER, "Waiting on server to be connected");
     auto serverConn = co_await server->WaitOnConnection();
+    LOG_DEBUG(LOGGER, "Server got connected");
 
     co_await serverConn->ReceiveIncomingMessages(
         [serverConn](IncomingDBusMessage const& message) -> boost::asio::awaitable<MessageHandled>
@@ -1420,5 +1424,52 @@ TYPED_TEST(DBusConnectionTestSuite, TestP2PMessaging)
 
     co_await server->Close();
     co_return;
+  };
+}
+
+TYPED_TEST(DBusConnectionTestSuite, TestNegotiatingUnixFDs)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    // Client must request to negotiate unix file descriptors
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"},
+                              .negotiateUnixFDs = true});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"},
+                              .negotiateUnixFDs = true});
+
+    FILE* randomFile = tmpfile();
+    int randomFD = ::fileno(randomFile);
+
+    co_await conn2->RegisterObjectPathHandler(
+        ObjectPath{"/com/dbus/CxxTest2/Method"},
+        [conn2, randomFD](IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+        {
+          LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
+
+          EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 1);
+
+          // CxxBus duplicates the sent FD to ensure that it's not dead by the
+          // time it
+          // reaches the receiver, so we don't know what number the new FD will be
+          // Only thing we can be sure of is that it *won't* be the old FD since
+          // in THIS test, the old FD is still alive
+          EXPECT_NE(msg.Get<UnixFD>(), randomFD);
+
+          // Let's verify though that the old FD is still alive
+          EXPECT_NE(::dup(static_cast<int32_t>(msg.Get<UnixFD>())), -1);
+
+          co_return co_await conn2->SendMessageNoReply(DBusMessage::Reply(msg));
+        });
+
+    EXPECT_NO_THROW(
+        co_await this->conn->SendMessage(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                                             .Destination("com.dbus.CxxTest2")
+                                             .Parameter(UnixFD{randomFD})));
+
+    co_await conn2->Close();
   };
 }

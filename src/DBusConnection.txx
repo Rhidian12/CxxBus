@@ -22,6 +22,9 @@
 
 #pragma once
 
+#include <asm-generic/socket.h>
+#include <sys/socket.h>
+#include <sys/uio.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -43,6 +46,7 @@
 #include <boost/signals2/connection.hpp>
 #include <boost/system/detail/error_code.hpp>
 #include <boost/system/system_error.hpp>
+#include <cerrno>
 #include <cstdint>
 #include <exception>
 #include <format>
@@ -509,7 +513,8 @@ namespace cxxbus
   }
 
   template <bool SingleThreaded>
-  boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::AuthenticateDBusConnectionImpl()
+  boost::asio::awaitable<void> DBusConnectionImpl<SingleThreaded>::AuthenticateDBusConnectionImpl(
+      DBusConnectionOptions options)
   {
     std::weak_ptr<DBusConnectionImpl> weakThis{this->shared_from_this()};
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
@@ -523,7 +528,7 @@ namespace cxxbus
 
     // Next we must authenticate ourselves, we use the EXTERNAL
     // authentication method
-    LOG_TRACE(LOGGER, "Authenticating ourself with the EXTERNAL method");
+    LOG_DEBUG(LOGGER, "Authenticating ourself with the EXTERNAL method");
     std::string const auth = HexEncodeString(std::to_string(::getuid()));
     co_await state->socket.async_send(boost::asio::buffer(std::format("AUTH EXTERNAL {}\r\n", auth)),
                                       boost::asio::use_awaitable);
@@ -539,6 +544,35 @@ namespace cxxbus
     {
       LOG_ERROR(LOGGER, "Authentication failed!");
       throw std::runtime_error{"Authentication failed!"};
+    }
+
+    // Negotiate Unix FDs if the user so requested
+    if (options.negotiateUnixFDs)
+    {
+      LOG_DEBUG(LOGGER, "Negotiating Unix FDs");
+
+      // Tell the server we want to be able to send Unix FDs
+      co_await state->socket.async_send(boost::asio::buffer("NEGOTIATE_UNIX_FD\r\n", 19), boost::asio::use_awaitable);
+
+      CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+
+      // Server will now tell us 'AGREE_UNIX_FD' or 'ERROR'
+      reply.clear();
+      co_await boost::asio::async_read_until(state->socket, boost::asio::dynamic_buffer(reply), "\r\n",
+                                             boost::asio::use_awaitable);
+
+      CXX_BUS_EXIT_IF_EXPIRED(weakThis)
+
+      if (reply != "AGREE_UNIX_FD\r\n")
+      {
+        // Uh oh ... No Unix FDs can be sent to this DBus server.
+        // Log an error and let the user know this is not possible and abort the connection
+        LOG_ERROR(LOGGER, "Unix FDs could not be negotiated with the server. Received error from server: {}", reply);
+        throw std::runtime_error{
+            std::format("Unix FDs could not be negotiated with the server. Received error from the server: {}", reply)};
+      }
+
+      LOG_DEBUG(LOGGER, "Unix FD negotiation succeeded!");
     }
 
     // Yippee! All worked, so now start our DBus Connection!
@@ -601,6 +635,8 @@ namespace cxxbus
 
     LOG_TRACE(LOGGER, "Got 'BEGIN' message. Authentication completed");
 
+    m_state->socket.native_non_blocking(true);
+
     co_return;
   }
 
@@ -633,7 +669,7 @@ namespace cxxbus
         boost::asio::local::stream_protocol::endpoint endpoint{ParseDBusAddress(*busType)};
         LOG_TRACE(LOGGER, "Connecting to {}", ParseDBusAddress(*busType));
         co_await state->socket.async_connect(endpoint, boost::asio::as_tuple(boost::asio::use_awaitable));
-        LOG_TRACE(LOGGER, "Connected to DBus Session bus");
+        LOG_DEBUG(LOGGER, "Connected to DBus Session bus");
       }
       else
       {
@@ -645,13 +681,13 @@ namespace cxxbus
         boost::asio::local::stream_protocol::endpoint endpoint{systemBusAddress};
         LOG_TRACE(LOGGER, "Connecting to {}", systemBusAddress);
         co_await state->socket.async_connect(endpoint, boost::asio::as_tuple(boost::asio::use_awaitable));
-        LOG_TRACE(LOGGER, "Connected to DBus System bus");
+        LOG_DEBUG(LOGGER, "Connected to DBus System bus");
       }
     }
 
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
 
-    co_await AuthenticateDBusConnectionImpl();
+    co_await AuthenticateDBusConnectionImpl(options);
 
     CXX_BUS_EXIT_IF_EXPIRED(weakThis)
 
@@ -685,6 +721,7 @@ namespace cxxbus
     if (m_state->nrOfWaiters > 0)
     {
       co_await m_state->connectionCompleted.async_send(boost::system::error_code{}, boost::asio::use_awaitable);
+      CXX_BUS_EXIT_IF_EXPIRED(weakThis)
     }
 
     // We don't want to request names or look out for them if we're doing P2P
@@ -695,12 +732,16 @@ namespace cxxbus
 
     LOG_TRACE(LOGGER, "Subscribing to NameOwnerChanged signal");
     co_await m_state->nameCache->SubscribeToNameChanges();
+    CXX_BUS_EXIT_IF_EXPIRED(weakThis)
 
     // Now, request a well-known name from the dbus-daemon
     if (options.wellKnownNameToRequest.has_value())
     {
       co_await RequestWellKnownName(options.wellKnownNameToRequest.value(), WellKnownNameFlag::NONE);
+      CXX_BUS_EXIT_IF_EXPIRED(weakThis)
     }
+
+    m_state->socket.native_non_blocking(true);
 
     co_return;
   }
@@ -935,11 +976,68 @@ namespace cxxbus
     }
 
     // Write our actual message
-    co_await boost::asio::async_write(
-        m_state->socket,
-        std::array{boost::asio::buffer(message.Serialize(serial)), boost::asio::buffer(message.GetMessageBody())},
-        [](boost::system::error_code const& ec, size_t) -> size_t { return ec ? 0 : 1 << 30; },
-        boost::asio::use_awaitable);
+
+    if (std::vector<UnixFD> const& fds = message.GetUnixFDs(); !fds.empty())
+    {
+      // We have UnixFDs, we need to write these out-of-band, meaning we'll have to write these in a special way
+      // https://think-async.com/Asio/asio-1.38.2/src/examples/cpp11/local/fd_passing_stream_server.cpp
+      msghdr msg{};
+      std::vector<uint8_t> buf{message.Serialize(serial)};
+      std::vector<uint8_t> const& body{message.GetMessageBody()};
+      iovec iov[2]{{.iov_base = buf.data(), .iov_len = buf.size()},
+                   {.iov_base = const_cast<uint8_t*>(body.data()), .iov_len = body.size()}};
+      msg.msg_iov = iov;
+      msg.msg_iovlen = 2;
+
+      // Buffer needs to be aligned to cmsghdr as CMSG_FIRSTHDR will be reusing this buffer as if it were
+      // a 'cmsghdr' structure
+      alignas(cmsghdr) char ancillaryDataBuff[CMSG_SPACE(sizeof(int))]{};
+      msg.msg_control = ancillaryDataBuff;
+      msg.msg_controllen = sizeof(ancillaryDataBuff);
+
+      cmsghdr* cmsg = CMSG_FIRSTHDR(&msg);
+      cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+      cmsg->cmsg_level = SOL_SOCKET;
+      cmsg->cmsg_type = SCM_RIGHTS;
+      // We duplicate the FD here in case the user wants to close the FD after sending it
+      // TODO: Might make more sense to do the above step when we're putting it in DBusMessage rather than when we're
+      // serializing the message. Theoretically there could be quite some time between these 2 points
+      // TODO: Only supports 1 FD instead of an array
+      int32_t fd = ::dup(static_cast<int32_t>(fds.front()));
+      std::memcpy(CMSG_DATA(cmsg), &fd, sizeof(int32_t));
+
+      ssize_t sentBytes{};
+      do
+      {
+        sentBytes = ::sendmsg(m_state->socket.native_handle(), &msg, 0);
+        if (sentBytes == -1)
+        {
+          int error = errno;
+          switch (error)
+          {
+            case EAGAIN:  // Socket wasn't ready to write data
+#if EWOULDBLOCK != EAGAIN
+            case EWOULDBLOCK:  // Same in many implementations as EAGAIN, but not always
+#endif
+              co_await m_state->socket.async_wait(boost::asio::local::stream_protocol::socket::wait_write,
+                                                  boost::asio::use_awaitable);
+              break;
+            case EINTR:  // A signal occurred before any data was transmitted. Just try again
+              continue;
+            default:
+              LOG_ERROR(LOGGER, "Failed to write data onto socket: {}", ::strerror(errno));
+          }
+        }
+      } while (sentBytes == -1);
+    }
+    else
+    {
+      co_await boost::asio::async_write(
+          m_state->socket,
+          std::array{boost::asio::buffer(message.Serialize(serial)), boost::asio::buffer(message.GetMessageBody())},
+          [](boost::system::error_code const& ec, size_t) -> size_t { return ec ? 0 : 1 << 30; },
+          boost::asio::use_awaitable);
+    }
 
     LOG_TRACE(LOGGER, "Sent message '{}' with serial '{}'", message.GetInfo(), serial);
 
@@ -1607,6 +1705,10 @@ namespace cxxbus
       }
     };
 
+    struct EOFReached
+    {
+    };
+
     std::shared_ptr<InternalState> state = m_state;
     Buffer buffer;
 
@@ -1614,13 +1716,85 @@ namespace cxxbus
     {
       try
       {
+        std::vector<UnixFD> unixFDs{};
+
         // Keep reading in data from the socket until we've read at least 1 full message
         while (!buffer.ReadyToParse())
         {
-          buffer.currSize += co_await state->socket.async_read_some(
-              boost::asio::buffer(buffer.data.get() + buffer.currSize,
-                                  /*max_size_in_bytes=*/buffer.currCapacity - buffer.currSize),
-              boost::asio::use_awaitable);
+          iovec iov{.iov_base = buffer.data.get() + buffer.currSize, .iov_len = buffer.currCapacity - buffer.currSize};
+          // Buffer needs to be aligned to cmsghdr as CMSG_FIRSTHDR will be reusing this buffer as if it were
+          // a 'cmsghdr' structure
+          // TODO: Only supports 1 FD
+          alignas(cmsghdr) char ancillaryDataBuff[CMSG_SPACE(sizeof(int32_t))];
+
+          msghdr msg{};
+          msg.msg_iov = &iov;
+          msg.msg_iovlen = 1;
+          msg.msg_control = ancillaryDataBuff;
+          msg.msg_controllen = sizeof(ancillaryDataBuff);
+
+          ssize_t readBytes{};
+          do
+          {
+            readBytes = ::recvmsg(state->socket.native_handle(), &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+            if (readBytes == -1)
+            {
+              int error = errno;
+              switch (error)
+              {
+                case EAGAIN:  // socket is not ready to read right now
+#if EWOULDBLOCK != EAGAIN
+                case EWOULDBLOCK:  // Same in many implementations as EAGAIN, but not always
+#endif
+                  co_await state->socket.async_wait(boost::asio::local::stream_protocol::socket::wait_read,
+                                                    boost::asio::use_awaitable);
+                  break;
+                case EINTR:  // the receive was interrupted by a signal
+                  continue;
+                default:
+                  LOG_ERROR(LOGGER, "Failed to read data from the socket: {}", ::strerror(error));
+                  break;
+              }
+            }
+            else if (readBytes == 0)
+            {
+              // Connection has been closed
+              throw EOFReached{};  // Not ideal ... Named loops would be great here
+            }
+          } while (readBytes == -1);
+          buffer.currSize += readBytes;
+
+          // TODO: Only supports 1 FD
+          int32_t fd{};
+          size_t nrOfFDs{};
+          // Collect any ancillary data if there is any
+          cmsghdr* header{CMSG_FIRSTHDR(&msg)};
+          while (header != nullptr)
+          {
+            if (header->cmsg_level == SOL_SOCKET && header->cmsg_type == SCM_RIGHTS)
+            {
+              // Ancillary data
+              // Calculate the amount of Unix FDs in the CMSG data structure
+              // 'cmsg_len' is the length of the ENTIRE control message (cmsg) including:
+              //    the 'cmsghdr'
+              //    any potential padding
+              //    the actual data
+              // So to get the actual amount of data we need to use the 'CMSG_LEN' macro as that would give us the
+              // 'cmsg_len' value, but if we put in '0' then we have no data, so we'll know exactly how much data we
+              // have if we subtract our full size - a size with no data finally, we divide by 'sizeof(int)' as our FDs
+              // are integers
+              nrOfFDs = (header->cmsg_len - CMSG_LEN(0)) / sizeof(int32_t);
+              std::memcpy(&fd, CMSG_DATA(header), sizeof(int32_t));
+            }
+
+            // Check the next header
+            header = CMSG_NXTHDR(&msg, header);
+          }
+
+          if (nrOfFDs > 0)
+          {
+            unixFDs.push_back(UnixFD{fd});
+          }
         }
 
         // We have a full message to parse!
@@ -1635,7 +1809,8 @@ namespace cxxbus
             DBusMessageHeader{headerPart, buffer.currentHeader->template GetType<5>(),
                               static_cast<DBusMessageType>(buffer.currentHeader->template GetType<1>()),
                               headerFieldArrLength, buffer.currentHeader->template GetType<4>()},
-            std::move(fullMessage), FIRST_HEADER_PART_SIZE + headerFieldArrLength + buffer.nrOfPaddingBytesAfterHeader};
+            std::move(fullMessage), FIRST_HEADER_PART_SIZE + headerFieldArrLength + buffer.nrOfPaddingBytesAfterHeader,
+            std::move(unixFDs)};
 
         boost::asio::co_spawn(state->activeContext, HandleReadMessage(std::move(message)), boost::asio::detached);
 
@@ -1661,6 +1836,12 @@ namespace cxxbus
           LOG_ERROR(LOGGER, "Read loop lost connection to dbus-daemon: {}", ex.what());
         }
 
+        boost::asio::co_spawn(state->activeContext, HandleConnectionLost(), boost::asio::detached);
+        break;
+      }
+      catch (EOFReached const&)
+      {
+        // EOF. Exit the loop
         boost::asio::co_spawn(state->activeContext, HandleConnectionLost(), boost::asio::detached);
         break;
       }

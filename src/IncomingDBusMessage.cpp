@@ -66,7 +66,7 @@ namespace cxxbus
 
       std::array<std::variant<std::monostate, std::string_view, DBusInterfaceNameView, ObjectPathView, SignatureView,
                               uint32_t>,
-                 9>
+                 10>
           headerFields{};  // 10 header fields including 'INVALID' which we don't care about
 
       uint32_t const arrLength{UnmarshalDBusType<uint32_t>(dbusMessage, "u", arrPointer)};
@@ -102,7 +102,7 @@ namespace cxxbus
             headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<SignatureView>();
             break;
           case HeaderFieldCode::UNIX_FDS:
-            // TODO: Not used yet ...
+            headerFields[static_cast<uint8_t>(code) - 1] = data.UnmarshalData<uint32_t>();
             break;
           case HeaderFieldCode::INVALID:
           case HeaderFieldCode::NONE:
@@ -159,7 +159,9 @@ namespace cxxbus
           .destination = GetFromVariant<std::string_view>(
               headerFields[static_cast<uint8_t>(HeaderFieldCode::DESTINATION) - 1], ""),
           .messageLength = messageLength,
-          .headerFieldLength = headerFieldLength};
+          .headerFieldLength = headerFieldLength,
+          .nrOfUnixFDs =
+              GetFromVariant<uint32_t>(headerFields[static_cast<uint8_t>(HeaderFieldCode::UNIX_FDS) - 1], 0)};
     }
   }  // namespace
 
@@ -229,10 +231,17 @@ namespace cxxbus
     return m_data.errorName;
   }
 
-  IncomingDBusMessage::IncomingDBusMessage(DBusMessageHeader header, MessageBuffer fullMessage, uint32_t bodyOffset)
+  uint32_t DBusMessageHeader::GetNrOfUnixFDs() const
+  {
+    return m_data.nrOfUnixFDs;
+  }
+
+  IncomingDBusMessage::IncomingDBusMessage(DBusMessageHeader header, MessageBuffer fullMessage, uint32_t bodyOffset,
+                                           std::vector<UnixFD>&& unixFDs /* = {} */)
     : m_fullMessage(std::move(fullMessage))
     , m_header(std::move(header))
     , m_bodyOffset(bodyOffset)
+    , m_unixFDs(std::move(unixFDs))
   {
   }
 
@@ -240,6 +249,7 @@ namespace cxxbus
     : m_fullMessage(std::move(other.m_fullMessage))
     , m_header(std::move(other.m_header))
     , m_bodyOffset(other.m_bodyOffset)
+    , m_unixFDs(std::move(other.m_unixFDs))
   {
   }
 
@@ -248,6 +258,7 @@ namespace cxxbus
     m_fullMessage = std::move(other.m_fullMessage);
     m_header = std::move(other.m_header);
     m_bodyOffset = other.m_bodyOffset;
+    m_unixFDs = std::move(other.m_unixFDs);
 
     return *this;
   }
@@ -257,13 +268,14 @@ namespace cxxbus
     uint32_t capacity{};  // we don't really care about this
     MessageBuffer fullMessage{AllocateMessageBuffer(m_bodyOffset + m_header.GetMessageLength(), capacity)};
     std::memcpy(fullMessage.get(), m_fullMessage.get(), m_bodyOffset + m_header.GetMessageLength());
+    std::vector<UnixFD> unixFDs{m_unixFDs};
 
     return IncomingDBusMessage{
         DBusMessageHeader{std::span<byte const>{fullMessage.get(), fullMessage.get() + FIRST_HEADER_PART_SIZE +
                                                                        m_header.m_data.headerFieldLength},
                           m_header.m_data.serial, m_header.m_data.messageType, m_header.m_data.headerFieldLength,
                           m_header.m_data.messageLength},
-        std::move(fullMessage), m_bodyOffset};
+        std::move(fullMessage), m_bodyOffset, std::move(unixFDs)};
   }
 
   std::string_view IncomingDBusMessage::GetMember() const

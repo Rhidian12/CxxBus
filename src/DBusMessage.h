@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "DBus.h"
+#include "DBusConcepts.h"
 #include "DBusHelpers.h"
 #include "DBusTypes.h"
 #include "IncomingDBusMessage.h"
@@ -57,6 +58,7 @@ namespace cxxbus
     std::optional<std::string> m_errorName;
     std::optional<uint32_t> m_replySerial;
     std::vector<uint8_t> m_messageBody;
+    std::vector<UnixFD> m_unixFDs;
 
    public:
     DBusMessage() = default;
@@ -130,7 +132,25 @@ namespace cxxbus
     auto&& Parameter(this Self&& self, TValue&& value)
     {
       self.m_signature = Signature{std::string{GetTypeSignature<std::remove_cvref_t<TValue>>()}};
-      self.m_messageBody = std::move(MarshalDBusType<TValue>(std::forward<TValue>(value)));
+      if constexpr (IsDBusUnixFD<std::decay_t<TValue>>)
+      {
+        // Unix FDs are special boys. We don't send the FD itself but we marshal the INDEX into an out-of-band array
+        // of file descriptors that we send alongside our actual message
+
+        // First, store the actual File Descriptor
+        self.m_unixFDs.push_back(std::forward<TValue>(value));
+
+        // Second, marshal the INDEX into the array we're keeping track of
+        // TODO: This does not take Variants, Structs, ... Any container type into account ...
+        // not sure how I'll fix this? Should 'MarshalDBusType' also return a 2nd vector with the actual UnixFDs?
+        // I think that makes the most sense ... Otherwise this function would have to recursively figure out if
+        // something is a UnixFD and handle it ... Something 'MarshalDBusType' already does
+        self.m_messageBody = std::move(MarshalDBusType<uint32_t>(self.m_unixFDs.size() - 1));
+      }
+      else
+      {
+        self.m_messageBody = std::move(MarshalDBusType<TValue>(std::forward<TValue>(value)));
+      }
 
       return std::forward<Self>(self);
     }
@@ -154,6 +174,7 @@ namespace cxxbus
     std::optional<DBusInterfaceName> const& GetInterface() const;
     std::optional<std::string> const& GetDestination() const;
     std::optional<std::string> const& GetMember() const;
+    std::vector<UnixFD> const& GetUnixFDs() const;
 
     // Only useful for debugging purposes
     std::vector<byte> const& GetRawData() const;
