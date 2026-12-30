@@ -128,20 +128,19 @@ namespace cxxbus
 
   template <bool SingleThreaded>
   boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl<SingleThreaded>>>
-  DBusConnectionImpl<SingleThreaded>::Create(boost::asio::io_context& userIOContext,
-                                             std::optional<DBusWellKnownName> wellKnownName, BusType busType,
-                                             std::optional<std::string> address /* = std::nullopt */)
+  DBusConnectionImpl<SingleThreaded>::ConnectToBus(boost::asio::io_context& userIOContext,
+                                                   std::optional<DBusWellKnownName> wellKnownName, BusType busType)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(userIOContext)};
 
     if constexpr (SingleThreaded)
     {
-      co_await conn->Connect(busType, std::move(wellKnownName), std::move(address));
+      co_await conn->Connect(busType, std::move(wellKnownName), std::nullopt);
     }
     else
     {
       co_await boost::asio::co_spawn(conn->m_state->activeContext,
-                                     conn->Connect(busType, std::move(wellKnownName), std::move(address)),
+                                     conn->Connect(busType, std::move(wellKnownName), std::nullopt),
                                      boost::asio::use_awaitable);
     }
 
@@ -149,15 +148,13 @@ namespace cxxbus
   }
 
   template <bool SingleThreaded>
-  std::shared_ptr<DBusConnectionImpl<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::CreateDetached(
+  std::shared_ptr<DBusConnectionImpl<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::ConnectToBusDetached(
       boost::asio::io_context& userIOContext, std::optional<DBusWellKnownName> wellKnownName,
-      std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType,
-      std::optional<std::string> address /* = std::nullopt */)
+      std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(userIOContext)};
 
-    boost::asio::co_spawn(conn->m_state->activeContext,
-                          conn->Connect(busType, std::move(wellKnownName), std::move(address)),
+    boost::asio::co_spawn(conn->m_state->activeContext, conn->Connect(busType, std::move(wellKnownName), std::nullopt),
                           [&userIOContext, cb = std::move(onConnectedCallback)](std::exception_ptr e)
                           {
                             if (e)
@@ -175,15 +172,13 @@ namespace cxxbus
   }
 
   template <bool SingleThreaded>
-  std::shared_ptr<DBusConnectionImpl<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::CreateSync(
-      boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType,
-      std::optional<std::string> address /* = std::nullopt */)
+  std::shared_ptr<DBusConnectionImpl<SingleThreaded>> DBusConnectionImpl<SingleThreaded>::ConnectToBusSync(
+      boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType)
   {
     std::shared_ptr<DBusConnectionImpl> conn{new DBusConnectionImpl(ioService)};
     WaitOnAsyncWork<void>(*conn->m_state->strand,
-                          [conn, busType, wellKnownName = std::move(wellKnownName),
-                           address = std::move(address)]() -> boost::asio::awaitable<void>
-                          { return conn->Connect(busType, std::move(wellKnownName), std::move(address)); });
+                          [conn, busType, wellKnownName = std::move(wellKnownName)]() -> boost::asio::awaitable<void>
+                          { return conn->Connect(busType, std::move(wellKnownName), std::nullopt); });
 
     return conn;
   }
@@ -627,8 +622,8 @@ namespace cxxbus
     {
       if (!busType.has_value())
       {
-        LOG_ERROR(LOGGER, "DBusConnection::Create() must be provided with a BusType if no address is given");
-        throw std::runtime_error{"No BusType or address were provided to DBusConnection::Create()"};
+        LOG_ERROR(LOGGER, "DBusConnection::ConnectToBus() must be provided with a BusType if no address is given");
+        throw std::runtime_error{"No BusType or address were provided to DBusConnection::ConnectToBus()"};
       }
 
       // Connect to DBus daemon
@@ -1577,16 +1572,6 @@ namespace cxxbus
         return currSize >= nrOfRequiredBytesForFullMessage;
       }
 
-      void ReallocBufferIfRequired()
-      {
-        if (currSize >= currCapacity) [[unlikely]]
-        {
-          MessageBuffer newBuff = AllocateMessageBuffer(currCapacity * 2, currCapacity);
-          std::memcpy(newBuff.get(), data.get(), currSize);
-          data = std::move(newBuff);
-        }
-      }
-
       MessageBuffer ReleaseBuffer()
       {
         MessageBuffer buffToReturn;
@@ -1628,11 +1613,12 @@ namespace cxxbus
     {
       try
       {
+        // Keep reading in data from the socket until we've read at least 1 full message
         while (!buffer.ReadyToParse())
         {
-          buffer.ReallocBufferIfRequired();
           buffer.currSize += co_await state->socket.async_read_some(
-              boost::asio::buffer(buffer.data.get() + buffer.currSize, buffer.currCapacity - buffer.currSize),
+              boost::asio::buffer(buffer.data.get() + buffer.currSize,
+                                  /*max_size_in_bytes=*/buffer.currCapacity - buffer.currSize),
               boost::asio::use_awaitable);
         }
 

@@ -129,8 +129,8 @@ struct DBusConnectionTestSuite : ::testing::Test
             this->conn.reset();
           }
 
-          auto tempConn = co_await DBusConnection::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxBusVerifier"},
-                                                          BusType::SESSION);
+          auto tempConn = co_await DBusConnection::ConnectToBus(
+              this->ioService, DBusWellKnownName{"com.dbus.CxxBusVerifier"}, BusType::SESSION);
 
           EXPECT_FALSE(
               (co_await tempConn->SendMessage(DBusMessage::Method("NameHasOwner", ObjectPath{"/org/freedesktop/DBus"})
@@ -165,7 +165,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestConnectingToDBusDaemon)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
     EXPECT_TRUE(this->conn != nullptr);
   };
 }
@@ -174,7 +175,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestDetectingLostConnectionToDBusDaemon)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
     EXPECT_TRUE(this->conn->IsConnected());
 
     bool disconnected{false};
@@ -198,7 +200,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestIntrospectingDBusDaemon)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
     auto reply =
         co_await this->conn->SendMessage(DBusMessage::Method("Introspect", ObjectPath{"/org/freedesktop/DBus"})
                                              .Interface(DBusInterfaceName{"org.freedesktop.DBus.Introspectable"})
@@ -515,7 +518,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestMethodCall)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
     auto reply =
         co_await this->conn->SendMessage(DBusMessage::Method("NameHasOwner", ObjectPath{"/org/freedesktop/DBus"})
                                              .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
@@ -532,7 +536,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestMatchRule)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
 
     bool extensiveMatchRuleTriggered{};
     bool simpleMatchRuleTriggered{};
@@ -579,7 +584,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestGettingErrors)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
     DBusMessage message{DBusMessage::Method("RequestName", ObjectPath{"/org/freedesktop/DBus"})
                             .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
                             .Destination("org.freedesktop.DBus")
@@ -608,9 +614,11 @@ TYPED_TEST(DBusConnectionTestSuite, TestReplying)
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
     LOG_INFO(LOGGER, "Making first connection");
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
     LOG_INFO(LOGGER, "Making second connection");
-    auto conn2 = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
+    auto conn2 =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
 
     co_await conn2->ReceiveIncomingMessages(
         [conn2](IncomingDBusMessage const& message) -> boost::asio::awaitable<MessageHandled>
@@ -662,8 +670,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestEmittingSignal)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
 
     std::shared_ptr<boost::asio::experimental::channel<void(boost::system::error_code)>> chann{
         std::make_shared<boost::asio::experimental::channel<void(boost::system::error_code)>>(this->ioService, 1)};
@@ -733,7 +743,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestSystemBus)
   {
     try
     {
-      this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SYSTEM);
+      this->conn =
+          co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SYSTEM);
       auto reply =
           co_await this->conn->SendMessage(DBusMessage::Method("NameHasOwner", ObjectPath{"/org/freedesktop/DBus"})
                                                .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
@@ -764,8 +775,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestMessageFilter)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
 
     int nrOfCalls{};
     uint32_t const id = co_await conn2->RegisterMessageFilter(
@@ -826,7 +839,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestCallingUnknownMethod)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
 
     EXPECT_THROW(
         co_await this->conn->SendMessage(
@@ -841,7 +855,7 @@ TYPED_TEST(DBusConnectionTestSuite, TestMixSyncAndAsync)
   {
     std::shared_ptr<boost::asio::experimental::channel<void(boost::system::error_code)>> chann{
         std::make_shared<boost::asio::experimental::channel<void(boost::system::error_code)>>(this->ioService, 1)};
-    std::shared_ptr<MultithreadedDBusConnection> multiConn = MultithreadedDBusConnection::CreateDetached(
+    std::shared_ptr<MultithreadedDBusConnection> multiConn = MultithreadedDBusConnection::ConnectToBusDetached(
         this->ioService, DBusWellKnownName{"com.dbus.CxxTest"},
         [this, chann]() -> boost::asio::awaitable<void>
         {
@@ -865,8 +879,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestSendingBigString)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
 
     co_await conn2->RegisterObjectPathHandler(ObjectPath{"/com/test/cxxbus"}, [conn2](IncomingDBusMessage const& msg)
                                               { return conn2->SendMessageNoReply(DBusMessage::Reply(msg)); });
@@ -888,7 +904,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestMessageMustExpectReply)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
 
     EXPECT_THROW(co_await this->conn->SendMessage(
                      DBusMessage::Method("Test", ObjectPath{"/test"}).Flag(DBusMessageFlags::NO_REPLY_EXPECTED)),
@@ -900,8 +917,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestFilterPrecedesObjectPathHandler)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, std::nullopt, BusType::SESSION);
     bool messageFilterRan{};
     bool objectPathHandlerRan{};
 
@@ -945,8 +963,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestOutstandingMessagesDoNotBlockNewOnes)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, std::nullopt, BusType::SESSION);
 
     std::vector<std::unique_ptr<boost::asio::experimental::channel<void(boost::system::error_code)>>>
         blockMessageChannels{};
@@ -1049,8 +1068,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestMatchRules)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, std::nullopt, BusType::SESSION);
 
     std::array<bool, 8> matchRulesTriggered{};
     bool shouldNotGetTriggered{};
@@ -1194,8 +1214,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestMethodUnkown)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, std::nullopt, BusType::SESSION);
 
     co_await this->conn->ReceiveIncomingMessages(
         [](IncomingDBusMessage const&) -> boost::asio::awaitable<MessageHandled>
@@ -1216,8 +1237,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestOnlyCorrectPathHandlerIsCalled)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, std::nullopt, BusType::SESSION);
 
     int triggered{};
     co_await this->conn->RegisterObjectPathHandler(
@@ -1252,8 +1274,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestNameRequesting)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn =
+        co_await TypeParam::ConnectToBus(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, std::nullopt, BusType::SESSION);
 
     boost::asio::experimental::channel<void(boost::system::error_code)> chann{this->ioService, 1};
     co_await conn2->AddMatchRule(DBusMatchRule::Create().Member("NameAcquired"),

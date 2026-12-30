@@ -17,29 +17,29 @@ Creating the DBus Connection
 ----------------------------
 
 All functionality in CxxBus is centered around the `DBusConnection` class. It is both a client to other DBus Servers and can serve as a DBus server as well.
-To create a `DBusConnection`, use the provided `DBusConnection::Create()` or `DBusConnection::CreateDetached()` methods:
+To create a `DBusConnection`, use the provided `DBusConnection::ConnectToBus()` or `DBusConnection::ConnectToBusDetached()` methods:
 
 ```cpp
 using namespace cxxbus;
 boost::asio::io_context ioContext{};
 
 // Upon connecting to the dbus-daemon, try to claim the well-known name `com.cxxbus.example`
-std::shared_ptr<DBusConnection> conn = co_await DBusConnection::Create(ioContext, 
+std::shared_ptr<DBusConnection> conn = co_await DBusConnection::ConnectToBus(ioContext, 
                                                                        DBusWellKnownName{"com.cxxbus.example"}, BusType::SESSION);
 
 // Upon connecting to the dbus-daemon, do not claim any well-known name.
 // Useful for when your connection is not intended to receive incoming traffic except replies
-std::shared_ptr<DBusConnection> conn2 = co_await DBusConnection::Create(ioContext, 
+std::shared_ptr<DBusConnection> conn2 = co_await DBusConnection::ConnectToBus(ioContext, 
                                                                         std::nullopt, BusType::SESSION);
 
 // Connect to the system-bus instead of the session-bus.
-std::shared_ptr<DBusConnection> conn3 = co_await DBusConnection::Create(ioContext, 
+std::shared_ptr<DBusConnection> conn3 = co_await DBusConnection::ConnectToBus(ioContext, 
                                                                         std::nullopt, BusType::SYSTEM);
 
 // Connect without awaiting the connection being created. The provided callback will be fired when 
 // the connection is established.
-// All previous examples also apply to `CreateDetached()`
-std::shared_ptr<DBusConnection> conn4 = DBusConnection::CreateDetached(ioContext,
+// All previous examples also apply to `ConnectToBusDetached()`
+std::shared_ptr<DBusConnection> conn4 = DBusConnection::ConnectToBusDetached(ioContext,
                                                                        DBusWellKnownName{"com.cxxbus.detachedexample"},
                                                                        []() -> boost::asio::awaitable<void> { std::cout << "Connected!"; },
                                                                        BusType::SESSION);
@@ -121,7 +121,7 @@ Upon receiving a message, you should generally send a reply back if the sender i
 ```cpp
 using namespace cxxbus;
 
-std::shared_ptr<DBusConnection> conn = co_await DBusConnection::Create(ioContext, 
+std::shared_ptr<DBusConnection> conn = co_await DBusConnection::ConnectToBus(ioContext, 
                                                                        DBusWellKnownName{"com.dbus.exampleserver"}, BusType::SESSION);
 
 // Accept incoming messages on the destination `com.dbus.exampleserver` (as defined above when we created the connection) that also 
@@ -149,7 +149,7 @@ This will kill the connection to the dbus-daemon and release any acquired well-k
 Synchronous DBus API
 --------------------
 
-The `MultithreadedDBusConnection` supports both a synchronous and asynchronous API. The synchronous API is identical to the asynchronous API and is suffixed with `Sync`, e.g. `CreateSync()` instead of `Create()`.
+The `MultithreadedDBusConnection` supports both a synchronous and asynchronous API. The synchronous API is identical to the asynchronous API and is suffixed with `Sync`, e.g. `ConnectToBusSync()` instead of `ConnectToBus()`.
 
 There is no possibility of using a fully synchronous DBus API without relying on Boost.Asio or disabling the asynchronous API.
 

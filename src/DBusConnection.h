@@ -247,22 +247,15 @@ namespace cxxbus
     // if `wellKnownName` is provided the connection will automatically request that name from the dbus-daemon
     // after connecting.
     // The environment variables 'DBUS_SESSION_BUS_ADDRESS' or 'DBUS_SYSTEM_BUS_ADDRESS' are read out depending on the
-    // provided `busType` parameter AND whether or not the `address` parameter is set or not. If set, that address must
-    // be *connectable* and will be used.
-    // If the read out address is not *connectable*
-    // (https://dbus.freedesktop.org/doc/dbus-specification.html#addresses:~:text=test2-,Some,address%2E,-Some)
-    // an exception will be thrown and no connection will be made.
-    static boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl>> Create(
-        boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType,
-        std::optional<std::string> address = std::nullopt);
-    static std::shared_ptr<DBusConnectionImpl> CreateDetached(
+    // provided `busType` parameter.
+    static boost::asio::awaitable<std::shared_ptr<DBusConnectionImpl>> ConnectToBus(
+        boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName, BusType busType);
+    static std::shared_ptr<DBusConnectionImpl> ConnectToBusDetached(
         boost::asio::io_context& ioService, std::optional<DBusWellKnownName> wellKnownName,
-        std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType,
-        std::optional<std::string> address = std::nullopt);
-    static std::shared_ptr<DBusConnectionImpl> CreateSync(boost::asio::io_context& ioService,
-                                                          std::optional<DBusWellKnownName> wellKnownName,
-                                                          BusType busType,
-                                                          std::optional<std::string> address = std::nullopt);
+        std::function<boost::asio::awaitable<void>()> onConnectedCallback, BusType busType);
+    static std::shared_ptr<DBusConnectionImpl> ConnectToBusSync(boost::asio::io_context& ioService,
+                                                                std::optional<DBusWellKnownName> wellKnownName,
+                                                                BusType busType);
 
     // Start a DBus P2P (peer-to-peer) server on the provided *listenable* address.
     // A unix socket will be spawned on the provided address on which a client can connect.
