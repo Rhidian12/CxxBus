@@ -39,6 +39,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <unordered_map>
 
 #include "DBusMatchRule.h"
@@ -109,6 +110,18 @@ namespace cxxbus
   };
 
   class InvalidAddressError : public std::runtime_error
+  {
+   public:
+    using std::runtime_error::runtime_error;
+  };
+
+  class ReadError : public std::runtime_error
+  {
+   public:
+    using std::runtime_error::runtime_error;
+  };
+
+  class WriteError : public std::runtime_error
   {
    public:
     using std::runtime_error::runtime_error;

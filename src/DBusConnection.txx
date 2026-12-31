@@ -1004,6 +1004,12 @@ namespace cxxbus
       // serializing the message. Theoretically there could be quite some time between these 2 points
       // TODO: Only supports 1 FD instead of an array
       int32_t fd = ::dup(static_cast<int32_t>(fds.front()));
+      if (fd == -1)
+      {
+        LOG_ERROR(LOGGER, "The Unix FD could not be duplicated prior to sending: {}", ::strerror(errno));
+        throw std::runtime_error{
+            std::format("The Unix FD could not be duplicated prior to sending: {}", ::strerror(errno))};
+      }
       std::memcpy(CMSG_DATA(cmsg), &fd, sizeof(int32_t));
 
       ssize_t sentBytes{};
@@ -1026,6 +1032,7 @@ namespace cxxbus
               continue;
             default:
               LOG_ERROR(LOGGER, "Failed to write data onto socket: {}", ::strerror(errno));
+              throw WriteError{std::format("Failed to write data onto socket: {}", ::strerror(errno))};
           }
         }
       } while (sentBytes == -1);
@@ -1711,6 +1718,7 @@ namespace cxxbus
 
     std::shared_ptr<InternalState> state = m_state;
     Buffer buffer;
+    bool shouldWait = false;
 
     while (!state->shouldQuit)
     {
@@ -1734,34 +1742,54 @@ namespace cxxbus
           msg.msg_controllen = sizeof(ancillaryDataBuff);
 
           ssize_t readBytes{};
-          do
+
+          // Read data from the socket.
+          while (true)
           {
-            readBytes = ::recvmsg(state->socket.native_handle(), &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
-            if (readBytes == -1)
+            if (shouldWait)
             {
-              int error = errno;
-              switch (error)
-              {
-                case EAGAIN:  // socket is not ready to read right now
-#if EWOULDBLOCK != EAGAIN
-                case EWOULDBLOCK:  // Same in many implementations as EAGAIN, but not always
-#endif
-                  co_await state->socket.async_wait(boost::asio::local::stream_protocol::socket::wait_read,
-                                                    boost::asio::use_awaitable);
-                  break;
-                case EINTR:  // the receive was interrupted by a signal
-                  continue;
-                default:
-                  LOG_ERROR(LOGGER, "Failed to read data from the socket: {}", ::strerror(error));
-                  break;
-              }
+              co_await state->socket.async_wait(boost::asio::local::stream_protocol::socket::wait_read,
+                                                boost::asio::use_awaitable);
+              shouldWait = false;
             }
-            else if (readBytes == 0)
+
+            readBytes = ::recvmsg(state->socket.native_handle(), &msg, MSG_DONTWAIT | MSG_CMSG_CLOEXEC);
+            if (readBytes > 0)
             {
-              // Connection has been closed
+              // We read data, we can quit this inner loop
+              break;
+            }
+
+            if (readBytes == 0)
+            {
+              // Socket is closed
               throw EOFReached{};  // Not ideal ... Named loops would be great here
             }
-          } while (readBytes == -1);
+
+            // 'readBytes' is '-1', so something went wrong
+
+            if (errno == EINTR)
+            {
+              // the receive was interrupted by a signal
+              continue;
+            }
+
+            if (errno == EAGAIN || errno == EWOULDBLOCK)
+            {
+              // No data available, wait until we have something to do
+              shouldWait = true;
+              continue;
+            }
+
+            LOG_ERROR(LOGGER, "Failed to read data from the socket: {}", ::strerror(errno));
+            throw ReadError{std::format("Failed to read data from the socket: {}", ::strerror(errno))};
+          }  // End of inner loop that reads any amount of data from the socket
+
+          // If we read less data than we have available in our buffer that means we currently exhausted
+          // all data on the socket, so we should wait until we get more data
+          shouldWait = static_cast<size_t>(readBytes) < iov.iov_len;
+
+          // Update our buffer pointer
           buffer.currSize += readBytes;
 
           // TODO: Only supports 1 FD
@@ -1795,7 +1823,7 @@ namespace cxxbus
           {
             unixFDs.push_back(UnixFD{fd});
           }
-        }
+        }  // End of the loop that reads data from the socket until we have a full message
 
         // We have a full message to parse!
 
