@@ -45,14 +45,12 @@ namespace cxxbus
     concept IsAcceptedMessageType =
         requires { requires T == DBusMessageType::METHOD_CALL || T == DBusMessageType::SIGNAL; };
 
-    std::vector<byte> CreateDBusMessage(DBusMessageType msgType, uint32_t serial, std::span<byte const> messageBody,
-                                        uint32_t messageFlags, std::optional<std::string> const& method,
-                                        std::optional<ObjectPath> const& objectPath,
-                                        std::optional<DBusInterfaceName> const& interface,
-                                        std::optional<std::string> const& destination,
-                                        std::optional<Signature> const& signature,
-                                        std::optional<std::string> const& errorName,
-                                        std::optional<uint32_t> const& replySerial)
+    std::vector<byte> CreateDBusMessage(
+        DBusMessageType msgType, uint32_t serial, std::span<byte const> messageBody, std::vector<UnixFD> const& unixFDs,
+        uint32_t messageFlags, std::optional<std::string> const& method, std::optional<ObjectPath> const& objectPath,
+        std::optional<DBusInterfaceName> const& interface, std::optional<std::string> const& destination,
+        std::optional<Signature> const& signature, std::optional<std::string> const& errorName,
+        std::optional<uint32_t> const& replySerial)
     {
       // Signature of a DBus Header is yyyyuua(yv)
       // y = byte
@@ -167,16 +165,10 @@ namespace cxxbus
                                                FastVariant::Create(destination.value())));
       }
 
-      if (signature.has_value())
+      if (!unixFDs.empty())
       {
-        // TODO: This does not take Variants into account
-        if (uint32_t nrOfUnixFDs{static_cast<uint32_t>(
-                std::count(signature->GetSignature().begin(), signature->GetSignature().end(), 'h'))};
-            nrOfUnixFDs > 0)
-        {
-          headerFields.push_back(
-              std::make_tuple(static_cast<uint8_t>(HeaderFieldCode::UNIX_FDS), FastVariant::Create(nrOfUnixFDs)));
-        }
+        headerFields.push_back(std::make_tuple(static_cast<uint8_t>(HeaderFieldCode::UNIX_FDS),
+                                               FastVariant::Create(static_cast<uint32_t>(unixFDs.size()))));
       }
 
 #if CXX_UNIT_TESTS
@@ -222,7 +214,7 @@ namespace cxxbus
 
   std::vector<uint8_t> DBusMessage::Serialize(uint32_t serial) const
   {
-    return CreateDBusMessage(m_messageType, serial, m_messageBody, m_flags, m_method, m_path, m_interface,
+    return CreateDBusMessage(m_messageType, serial, m_messageBody, m_unixFDs, m_flags, m_method, m_path, m_interface,
                              m_destination, m_signature, m_errorName, m_replySerial);
   }
 

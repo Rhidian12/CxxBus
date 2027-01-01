@@ -12,6 +12,7 @@
 #include <boost/system/detail/error_code.hpp>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -1541,6 +1542,44 @@ TYPED_TEST(DBusConnectionTestSuite, TestUnixFDClosedBeforeSend)
 
     // Finally, let the handler run
     co_await chann.async_send({}, boost::asio::use_awaitable);
+
+    co_await conn2->Close();
+  };
+}
+
+TYPED_TEST(DBusConnectionTestSuite, TestFDsInVariants)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    // Client must request to negotiate unix file descriptors
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"},
+                              .negotiateUnixFDs = true});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"},
+                              .negotiateUnixFDs = true});
+
+    FILE* randomFile = tmpfile();
+    int randomFD = ::fileno(randomFile);
+
+    co_await conn2->RegisterObjectPathHandler(ObjectPath{"/com/dbus/CxxTest2/Method"},
+                                              [conn2](IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+                                              {
+                                                LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
+
+                                                EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 1);
+
+                                                co_return co_await conn2->SendMessageNoReply(DBusMessage::Reply(msg));
+                                              });
+
+    EXPECT_NO_THROW(
+        co_await this->conn->SendMessage(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                                             .Destination("com.dbus.CxxTest2")
+                                             .Parameter(Variant::Create(UnixFD{randomFD}))));
+
+    ::close(randomFD);
 
     co_await conn2->Close();
   };
