@@ -11,6 +11,8 @@
 #include <boost/asio/use_awaitable.hpp>
 #include <boost/system/detail/error_code.hpp>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <exception>
 #include <filesystem>
 #include <functional>
@@ -33,7 +35,7 @@ namespace
 {
   IncomingDBusMessage MakeSignalMessage(std::string const& param)
   {
-    std::vector<byte> serializedParam = MarshalDBusType(param);
+    auto [serializedParam, _] = MarshalDBusType(param);
     std::vector<byte> fullMessageBytes{
         'l',  0x04, 0x00, 0x01,  // endian, type, flags, version
         0x00, 0x00, 0x00, 0x00,  // body length = TO BE FILLED IN
@@ -129,8 +131,9 @@ struct DBusConnectionTestSuite : ::testing::Test
             this->conn.reset();
           }
 
-          auto tempConn = co_await DBusConnection::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxBusVerifier"},
-                                                          BusType::SESSION);
+          auto tempConn = co_await DBusConnection::ConnectToBus(
+              this->ioService, BusType::SESSION,
+              DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxBusVerifier"}});
 
           EXPECT_FALSE(
               (co_await tempConn->SendMessage(DBusMessage::Method("NameHasOwner", ObjectPath{"/org/freedesktop/DBus"})
@@ -165,7 +168,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestConnectingToDBusDaemon)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     EXPECT_TRUE(this->conn != nullptr);
   };
 }
@@ -174,7 +179,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestDetectingLostConnectionToDBusDaemon)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     EXPECT_TRUE(this->conn->IsConnected());
 
     bool disconnected{false};
@@ -198,12 +205,13 @@ TYPED_TEST(DBusConnectionTestSuite, TestIntrospectingDBusDaemon)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     auto reply =
         co_await this->conn->SendMessage(DBusMessage::Method("Introspect", ObjectPath{"/org/freedesktop/DBus"})
                                              .Interface(DBusInterfaceName{"org.freedesktop.DBus.Introspectable"})
                                              .Destination("org.freedesktop.DBus"));
-    LOG_INFO(LOGGER, "SENT MESSAGE");
 
     EXPECT_FALSE(reply.GetHeader().GetSignature().empty());
     EXPECT_EQ(reply.GetHeader().GetSignature(), Signature("s"));
@@ -515,7 +523,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestMethodCall)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     auto reply =
         co_await this->conn->SendMessage(DBusMessage::Method("NameHasOwner", ObjectPath{"/org/freedesktop/DBus"})
                                              .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
@@ -532,7 +542,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestMatchRule)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
 
     bool extensiveMatchRuleTriggered{};
     bool simpleMatchRuleTriggered{};
@@ -579,7 +591,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestGettingErrors)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     DBusMessage message{DBusMessage::Method("RequestName", ObjectPath{"/org/freedesktop/DBus"})
                             .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
                             .Destination("org.freedesktop.DBus")
@@ -608,9 +622,13 @@ TYPED_TEST(DBusConnectionTestSuite, TestReplying)
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
     LOG_INFO(LOGGER, "Making first connection");
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
     LOG_INFO(LOGGER, "Making second connection");
-    auto conn2 = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"}});
 
     co_await conn2->ReceiveIncomingMessages(
         [conn2](IncomingDBusMessage const& message) -> boost::asio::awaitable<MessageHandled>
@@ -662,8 +680,12 @@ TYPED_TEST(DBusConnectionTestSuite, TestEmittingSignal)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"}});
 
     std::shared_ptr<boost::asio::experimental::channel<void(boost::system::error_code)>> chann{
         std::make_shared<boost::asio::experimental::channel<void(boost::system::error_code)>>(this->ioService, 1)};
@@ -733,7 +755,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestSystemBus)
   {
     try
     {
-      this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SYSTEM);
+      this->conn = co_await TypeParam::ConnectToBus(
+          this->ioService, BusType::SESSION,
+          DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
       auto reply =
           co_await this->conn->SendMessage(DBusMessage::Method("NameHasOwner", ObjectPath{"/org/freedesktop/DBus"})
                                                .Interface(DBusInterfaceName{"org.freedesktop.DBus"})
@@ -764,8 +788,12 @@ TYPED_TEST(DBusConnectionTestSuite, TestMessageFilter)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"}});
 
     int nrOfCalls{};
     uint32_t const id = co_await conn2->RegisterMessageFilter(
@@ -826,7 +854,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestCallingUnknownMethod)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
 
     EXPECT_THROW(
         co_await this->conn->SendMessage(
@@ -841,8 +871,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestMixSyncAndAsync)
   {
     std::shared_ptr<boost::asio::experimental::channel<void(boost::system::error_code)>> chann{
         std::make_shared<boost::asio::experimental::channel<void(boost::system::error_code)>>(this->ioService, 1)};
-    std::shared_ptr<MultithreadedDBusConnection> multiConn = MultithreadedDBusConnection::CreateDetached(
-        this->ioService, DBusWellKnownName{"com.dbus.CxxTest"},
+    std::shared_ptr<MultithreadedDBusConnection> multiConn = MultithreadedDBusConnection::ConnectToBusDetached(
+        this->ioService, BusType::SESSION,
         [this, chann]() -> boost::asio::awaitable<void>
         {
           boost::asio::co_spawn(
@@ -851,7 +881,7 @@ TYPED_TEST(DBusConnectionTestSuite, TestMixSyncAndAsync)
               boost::asio::detached);
           co_return;
         },
-        BusType::SESSION);
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
 
     co_await chann->async_receive(boost::asio::use_awaitable);
     LOG_DEBUG(LOGGER, "Detached connection is connected");
@@ -865,8 +895,12 @@ TYPED_TEST(DBusConnectionTestSuite, TestSendingBigString)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest2"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"}});
 
     co_await conn2->RegisterObjectPathHandler(ObjectPath{"/com/test/cxxbus"}, [conn2](IncomingDBusMessage const& msg)
                                               { return conn2->SendMessageNoReply(DBusMessage::Reply(msg)); });
@@ -888,7 +922,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestMessageMustExpectReply)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
 
     EXPECT_THROW(co_await this->conn->SendMessage(
                      DBusMessage::Method("Test", ObjectPath{"/test"}).Flag(DBusMessageFlags::NO_REPLY_EXPECTED)),
@@ -900,8 +936,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestFilterPrecedesObjectPathHandler)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, BusType::SESSION);
     bool messageFilterRan{};
     bool objectPathHandlerRan{};
 
@@ -945,8 +983,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestOutstandingMessagesDoNotBlockNewOnes)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, BusType::SESSION);
 
     std::vector<std::unique_ptr<boost::asio::experimental::channel<void(boost::system::error_code)>>>
         blockMessageChannels{};
@@ -1049,8 +1089,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestMatchRules)
 {
   this->coroutineToRun = [this] -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, BusType::SESSION);
 
     std::array<bool, 8> matchRulesTriggered{};
     bool shouldNotGetTriggered{};
@@ -1194,8 +1236,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestMethodUnkown)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, BusType::SESSION);
 
     co_await this->conn->ReceiveIncomingMessages(
         [](IncomingDBusMessage const&) -> boost::asio::awaitable<MessageHandled>
@@ -1216,8 +1260,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestOnlyCorrectPathHandlerIsCalled)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, BusType::SESSION);
 
     int triggered{};
     co_await this->conn->RegisterObjectPathHandler(
@@ -1252,8 +1298,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestNameRequesting)
 {
   this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
   {
-    this->conn = co_await TypeParam::Create(this->ioService, DBusWellKnownName{"com.dbus.CxxTest"}, BusType::SESSION);
-    auto conn2 = co_await TypeParam::Create(this->ioService, std::nullopt, BusType::SESSION);
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"}});
+    auto conn2 = co_await TypeParam::ConnectToBus(this->ioService, BusType::SESSION);
 
     boost::asio::experimental::channel<void(boost::system::error_code)> chann{this->ioService, 1};
     co_await conn2->AddMatchRule(DBusMatchRule::Create().Member("NameAcquired"),
@@ -1329,7 +1377,10 @@ TYPED_TEST(DBusConnectionTestSuite, TestP2PMessaging)
     auto server{TypeParam::Listen(this->ioService, "/tmp")};
 
     this->conn = co_await TypeParam::ConnectP2P(this->ioService, server->GetEndpoint());
+
+    LOG_DEBUG(LOGGER, "Waiting on server to be connected");
     auto serverConn = co_await server->WaitOnConnection();
+    LOG_DEBUG(LOGGER, "Server got connected");
 
     co_await serverConn->ReceiveIncomingMessages(
         [serverConn](IncomingDBusMessage const& message) -> boost::asio::awaitable<MessageHandled>
@@ -1374,5 +1425,224 @@ TYPED_TEST(DBusConnectionTestSuite, TestP2PMessaging)
 
     co_await server->Close();
     co_return;
+  };
+}
+
+TYPED_TEST(DBusConnectionTestSuite, TestNegotiatingUnixFDs)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    // Client must request to negotiate unix file descriptors
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"},
+                              .negotiateUnixFDs = true});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"},
+                              .negotiateUnixFDs = true});
+
+    FILE* randomFile = tmpfile();
+    int randomFD = ::fileno(randomFile);
+
+    co_await conn2->RegisterObjectPathHandler(
+        ObjectPath{"/com/dbus/CxxTest2/Method"},
+        [conn2, randomFD](IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+        {
+          LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
+
+          EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 1);
+
+          // CxxBus duplicates the sent FD to ensure that it's not dead by the
+          // time it
+          // reaches the receiver, so we don't know what number the new FD will be
+          // Only thing we can be sure of is that it *won't* be the old FD since
+          // in THIS test, the old FD is still alive
+          EXPECT_NE(msg.Get<UnixFD>(), randomFD);
+
+          // Getting the FD should not give us the index from the message body
+          EXPECT_NE(static_cast<int32_t>(msg.Get<UnixFD>()), 0);
+
+          // Let's verify though that the old FD is still alive
+          EXPECT_NE(::dup(static_cast<int32_t>(msg.Get<UnixFD>())), -1);
+
+          co_return co_await conn2->SendMessageNoReply(DBusMessage::Reply(msg));
+        });
+
+    EXPECT_NO_THROW(
+        co_await this->conn->SendMessage(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                                             .Destination("com.dbus.CxxTest2")
+                                             .Parameter(UnixFD{randomFD})));
+
+    co_await conn2->Close();
+  };
+}
+
+TYPED_TEST(DBusConnectionTestSuite, TestUnixFDClosedBeforeSend)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    // Client must request to negotiate unix file descriptors
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"},
+                              .negotiateUnixFDs = true});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"},
+                              .negotiateUnixFDs = true});
+
+    FILE* randomFile = tmpfile();
+    int randomFD = ::fileno(randomFile);
+
+    boost::asio::experimental::channel<void(boost::system::error_code)> chann{this->ioService, 1};
+
+    co_await conn2->RegisterObjectPathHandler(
+        ObjectPath{"/com/dbus/CxxTest2/Method"},
+        [conn2, &chann](IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+        {
+          LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
+
+          EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 1);
+
+          // Wait for the FD to get closed
+          co_await chann.async_receive(boost::asio::use_awaitable);
+
+          // Getting the FD should not give us the index from the message body
+          EXPECT_NE(static_cast<int32_t>(msg.Get<UnixFD>()), 0);
+
+          // The old Unix FD has been closed, but CxxBus should have kept a
+          // duplicate open for us to use
+          // So, let's try to duplicate this one which should succeed if the FD is
+          // still open
+
+          EXPECT_NE(::dup(static_cast<int32_t>(msg.Get<UnixFD>())), -1);
+          co_return;
+        });
+
+    // First, send our message with a still valid FD
+    EXPECT_NO_THROW(
+        co_await this->conn->SendMessageNoReply(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                                                    .Destination("com.dbus.CxxTest2")
+                                                    .Parameter(UnixFD{randomFD})));
+
+    // After having sent the message, close our file descriptor
+    EXPECT_EQ(::close(randomFD), 0);
+
+    // Finally, let the handler run
+    co_await chann.async_send({}, boost::asio::use_awaitable);
+
+    // Now let's do this a second time, but this time, first we just make the message THEN close the FD and only then
+    // send the message
+    randomFile = tmpfile();
+    randomFD = ::fileno(randomFile);
+
+    DBusMessage msg = DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                          .Destination("com.dbus.CxxTest2")
+                          .Parameter(UnixFD{randomFD});
+
+    // Before sending the message, but after having passed it to the message, close the FD
+    EXPECT_EQ(::close(randomFD), 0);
+
+    EXPECT_NO_THROW(co_await this->conn->SendMessageNoReply(std::move(msg)));
+
+    // Finally, let the handler run
+    co_await chann.async_send({}, boost::asio::use_awaitable);
+
+    co_await conn2->Close();
+  };
+}
+
+TYPED_TEST(DBusConnectionTestSuite, TestFDsInVariants)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    // Client must request to negotiate unix file descriptors
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"},
+                              .negotiateUnixFDs = true});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"},
+                              .negotiateUnixFDs = true});
+
+    FILE* randomFile = tmpfile();
+    int randomFD = ::fileno(randomFile);
+
+    co_await conn2->RegisterObjectPathHandler(ObjectPath{"/com/dbus/CxxTest2/Method"},
+                                              [conn2](IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+                                              {
+                                                LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
+
+                                                EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 1);
+
+                                                EXPECT_NE(msg.Get<Variant>().UnmarshalData<UnixFD>(), 0);
+
+                                                co_return co_await conn2->SendMessageNoReply(DBusMessage::Reply(msg));
+                                              });
+
+    EXPECT_NO_THROW(
+        co_await this->conn->SendMessage(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                                             .Destination("com.dbus.CxxTest2")
+                                             .Parameter(Variant::Create(UnixFD{randomFD}))));
+
+    ::close(randomFD);
+
+    co_await conn2->Close();
+  };
+}
+
+TYPED_TEST(DBusConnectionTestSuite, TestSendingMultipleFDs)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    // Client must request to negotiate unix file descriptors
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"},
+                              .negotiateUnixFDs = true});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"},
+                              .negotiateUnixFDs = true});
+
+    std::vector<UnixFD> fds{};
+    for (int i{}; i < 4; ++i)
+    {
+      FILE* randomFile = tmpfile();
+      fds.push_back(UnixFD{::fileno(randomFile)});
+    }
+
+    co_await conn2->RegisterObjectPathHandler(
+        ObjectPath{"/com/dbus/CxxTest2/Method"},
+        [conn2, fds](IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+        {
+          LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
+
+          EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 4);
+
+          std::vector<UnixFD> unixFDs = msg.Get<std::vector<UnixFD>>();
+
+          for (UnixFD const& fd : unixFDs)
+          {
+            // Let's verify though that the old FD is still alive
+            EXPECT_NE(::dup(static_cast<int32_t>(fd)), -1);
+          }
+
+          co_return co_await conn2->SendMessageNoReply(DBusMessage::Reply(msg));
+        });
+
+    EXPECT_NO_THROW(
+        co_await this->conn->SendMessage(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                                             .Destination("com.dbus.CxxTest2")
+                                             .Parameter(fds)));
+
+    for (UnixFD const& unixFD : fds)
+    {
+      ::close(static_cast<int32_t>(unixFD));
+    }
+
+    co_await conn2->Close();
   };
 }

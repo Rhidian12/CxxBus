@@ -25,6 +25,7 @@
 #include <cstdint>
 
 #include "DBus.h"
+#include "DBusConcepts.h"
 #include "DBusTypes.h"
 #include "MessageBuffer.h"
 
@@ -50,6 +51,7 @@ namespace cxxbus
       std::string_view destination;
       uint32_t messageLength;
       uint32_t headerFieldLength;
+      uint32_t nrOfUnixFDs;
 
       bool operator==(ReplyData const&) const noexcept = default;
     };
@@ -75,6 +77,7 @@ namespace cxxbus
     std::string_view GetSender() const;
     std::string_view GetDestination() const;
     std::string_view GetErrorName() const;
+    uint32_t GetNrOfUnixFDs() const;
 
     bool operator==(DBusMessageHeader const&) const noexcept = default;
   };
@@ -85,9 +88,11 @@ namespace cxxbus
     MessageBuffer m_fullMessage;
     DBusMessageHeader m_header;
     uint32_t m_bodyOffset;
+    std::vector<UnixFD> m_unixFDs;
 
    public:
-    IncomingDBusMessage(DBusMessageHeader header, MessageBuffer fullMessage, uint32_t bodyOffset);
+    IncomingDBusMessage(DBusMessageHeader header, MessageBuffer fullMessage, uint32_t bodyOffset,
+                        std::vector<UnixFD>&& unixFDs = {});
     IncomingDBusMessage() = default;  // Must be default constructible for Boost.Asio channels
 
     IncomingDBusMessage(IncomingDBusMessage const&) noexcept = delete;
@@ -106,7 +111,7 @@ namespace cxxbus
     template <IsDBusType T>
     T Get() const
     {
-      return UnmarshalDBusType<T>(GetMessageBody(), m_header.GetSignature().GetSignature());
+      return UnmarshalDBusType<T>(GetMessageBody(), m_header.GetSignature().GetSignature(), m_unixFDs);
     }
 
     // Do we have any arguments in our message body?

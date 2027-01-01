@@ -189,6 +189,10 @@ namespace cxxbus
     {
       return ConstexprString<1>{"d"};
     }
+    else if constexpr (std::is_same_v<T, UnixFD>)
+    {
+      return ConstexprString<1>{"h"};
+    }
     else if constexpr (IsString<T> || std::same_as<T, DBusInterfaceName> || std::same_as<T, DBusInterfaceNameView>)
     {
       return ConstexprString<1>{"s"};
@@ -245,7 +249,7 @@ namespace cxxbus
     {
       return 2;
     }
-    else if constexpr (std::is_same_v<T, uint32_t> || std::is_same_v<T, int32_t>)
+    else if constexpr (std::is_same_v<T, uint32_t> || std::is_same_v<T, int32_t> || std::is_same_v<T, UnixFD>)
     {
       return 4;
     }
@@ -280,7 +284,10 @@ namespace cxxbus
         return 1;  // Alignment of Signature
       }
     }
-    // [TODO]: Unix FD
+    else
+    {
+      static_assert(false, "Unsupported type in GetAlignmentOfDBusType");
+    }
   }
 
   template <typename T>

@@ -31,6 +31,7 @@
 #include <vector>
 
 #include "DBus.h"
+#include "DBusConcepts.h"
 #include "DBusHelpers.h"
 #include "DBusTypes.h"
 #include "IncomingDBusMessage.h"
@@ -57,6 +58,7 @@ namespace cxxbus
     std::optional<std::string> m_errorName;
     std::optional<uint32_t> m_replySerial;
     std::vector<uint8_t> m_messageBody;
+    std::vector<UnixFD> m_unixFDs;
 
    public:
     DBusMessage() = default;
@@ -130,7 +132,10 @@ namespace cxxbus
     auto&& Parameter(this Self&& self, TValue&& value)
     {
       self.m_signature = Signature{std::string{GetTypeSignature<std::remove_cvref_t<TValue>>()}};
-      self.m_messageBody = std::move(MarshalDBusType<TValue>(std::forward<TValue>(value)));
+
+      auto [messageBody, unixFDs] = std::move(MarshalDBusType<TValue>(std::forward<TValue>(value)));
+      self.m_messageBody = std::move(messageBody);
+      self.m_unixFDs = std::move(unixFDs);
 
       return std::forward<Self>(self);
     }
@@ -154,6 +159,7 @@ namespace cxxbus
     std::optional<DBusInterfaceName> const& GetInterface() const;
     std::optional<std::string> const& GetDestination() const;
     std::optional<std::string> const& GetMember() const;
+    std::vector<UnixFD> const& GetUnixFDs() const;
 
     // Only useful for debugging purposes
     std::vector<byte> const& GetRawData() const;

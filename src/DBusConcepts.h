@@ -41,6 +41,7 @@ namespace cxxbus
   class DBusInterfaceNameView;
   class Variant;
   class FastVariant;
+  class UnixFD;
   template <typename... Ts>
   class MultipleCompleteTypes;
 
@@ -67,6 +68,9 @@ namespace cxxbus
   concept IsSpecialisation = detail::IS_SPECIALISATION<std::remove_cvref_t<T>, Template>;
 
   template <typename T>
+  concept IsDBusUnixFD = std::same_as<T, UnixFD>;
+
+  template <typename T>
   inline constexpr bool IsDBusBasicFixedType_v =
       std::disjunction_v<std::is_same<T, uint8_t>, std::is_same<T, bool>, std::is_same<T, int16_t>,
                          std::is_same<T, uint16_t>, std::is_same<T, int32_t>, std::is_same<T, uint32_t>,
@@ -74,7 +78,7 @@ namespace cxxbus
                          std::is_same<T, double>>;
 
   template <typename T>
-  concept IsDBusBasicFixedType = IsDBusBasicFixedType_v<std::decay_t<T>>;
+  concept IsDBusBasicFixedType = IsDBusBasicFixedType_v<std::decay_t<T>> || IsDBusUnixFD<std::decay_t<T>>;
 
   template <typename T>
   inline constexpr bool IsStringType_v =

@@ -25,6 +25,7 @@
 #include <array>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -116,6 +117,23 @@ namespace cxxbus
     HeaderFieldCode decimalCode;
     DBusTypeCodes type;  // dbus type
     std::array<DBusMessageType, 2> requiredMessageType;
+  };
+
+  class UnixFD
+  {
+   private:
+    int32_t m_fd{-1};
+
+   public:
+    UnixFD() = default;
+    explicit UnixFD(int32_t fd);
+
+    explicit operator int32_t() const noexcept;
+
+    UnixFD Duplicate() const;
+
+    bool operator==(UnixFD const&) const noexcept = default;
+    bool operator==(int32_t const other) const noexcept;
   };
 
   class ObjectPathView;

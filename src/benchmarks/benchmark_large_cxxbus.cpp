@@ -29,8 +29,9 @@ static void CxxBus_NestedMapMessage(benchmark::State& state)
   boost::asio::io_context ioContext{};
   auto work = [&ioContext, &state, &map]() -> boost::asio::awaitable<void>
   {
-    auto serverConn = co_await cxxbus::DBusConnection::Create(ioContext, WELL_KNOWN_NAME, cxxbus::BusType::SESSION);
-    auto clientConn = co_await cxxbus::DBusConnection::Create(ioContext, std::nullopt, cxxbus::BusType::SESSION);
+    auto serverConn = co_await cxxbus::DBusConnection::ConnectToBus(
+        ioContext, cxxbus::BusType::SESSION, cxxbus::DBusConnectionOptions{.wellKnownNameToRequest = WELL_KNOWN_NAME});
+    auto clientConn = co_await cxxbus::DBusConnection::ConnectToBus(ioContext, cxxbus::BusType::SESSION);
 
     co_await serverConn->RegisterObjectPathHandler(
         OBJECT_PATH, [serverConn](cxxbus::IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
@@ -56,8 +57,9 @@ static void CxxBus_MassiveArray(benchmark::State& state)
   boost::asio::io_context ioContext{};
   auto work = [&ioContext, &state]() -> boost::asio::awaitable<void>
   {
-    auto serverConn = co_await cxxbus::DBusConnection::Create(ioContext, WELL_KNOWN_NAME, cxxbus::BusType::SESSION);
-    auto clientConn = co_await cxxbus::DBusConnection::Create(ioContext, std::nullopt, cxxbus::BusType::SESSION);
+    auto serverConn = co_await cxxbus::DBusConnection::ConnectToBus(
+        ioContext, cxxbus::BusType::SESSION, cxxbus::DBusConnectionOptions{.wellKnownNameToRequest = WELL_KNOWN_NAME});
+    auto clientConn = co_await cxxbus::DBusConnection::ConnectToBus(ioContext, cxxbus::BusType::SESSION);
 
     co_await serverConn->RegisterObjectPathHandler(
         OBJECT_PATH, [serverConn](cxxbus::IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
