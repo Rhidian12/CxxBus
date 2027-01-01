@@ -132,25 +132,10 @@ namespace cxxbus
     auto&& Parameter(this Self&& self, TValue&& value)
     {
       self.m_signature = Signature{std::string{GetTypeSignature<std::remove_cvref_t<TValue>>()}};
-      if constexpr (IsDBusUnixFD<std::decay_t<TValue>>)
-      {
-        // Unix FDs are special boys. We don't send the FD itself but we marshal the INDEX into an out-of-band array
-        // of file descriptors that we send alongside our actual message
 
-        // First, store the actual File Descriptor
-        self.m_unixFDs.push_back(std::forward<TValue>(value));
-
-        // Second, marshal the INDEX into the array we're keeping track of
-        // TODO: This does not take Variants, Structs, ... Any container type into account ...
-        // not sure how I'll fix this? Should 'MarshalDBusType' also return a 2nd vector with the actual UnixFDs?
-        // I think that makes the most sense ... Otherwise this function would have to recursively figure out if
-        // something is a UnixFD and handle it ... Something 'MarshalDBusType' already does
-        self.m_messageBody = std::move(MarshalDBusType<uint32_t>(self.m_unixFDs.size() - 1));
-      }
-      else
-      {
-        self.m_messageBody = std::move(MarshalDBusType<TValue>(std::forward<TValue>(value)));
-      }
+      auto [messageBody, unixFDs] = std::move(MarshalDBusType<TValue>(std::forward<TValue>(value)));
+      self.m_messageBody = std::move(messageBody);
+      self.m_unixFDs = std::move(unixFDs);
 
       return std::forward<Self>(self);
     }

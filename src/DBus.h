@@ -74,7 +74,7 @@ namespace cxxbus
   }
 
   template <IsDBusType T>
-  void MarshalDBusTypeImpl(T const& value, std::vector<byte>& dbusType);
+  void MarshalDBusTypeImpl(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs);
 
   template <IsDBusType T>
   T UnmarshalDBusTypeImpl(std::span<byte const> dbusType, uint32_t& arrPointer);
@@ -97,27 +97,27 @@ namespace cxxbus
 
   struct VariantVTable
   {
-    void (*marshalDataFunc)(void const*, std::vector<byte>&);
+    void (*marshalDataFunc)(void const*, std::vector<byte>&, std::vector<UnixFD>&);
   };
 
   template <typename T, typename TOVerride = std::remove_cvref_t<T>>
   inline static constexpr VariantVTable vTableInstance{
-      .marshalDataFunc = [](void const* data, std::vector<byte>& dbusType)
+      .marshalDataFunc = [](void const* data, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
       {
         if constexpr (std::is_pointer_v<std::remove_cvref_t<T>>)
         {
           TOVerride castData{static_cast<std::remove_reference_t<T>>(data)};
-          MarshalDBusTypeImpl(castData, dbusType);
+          MarshalDBusTypeImpl(castData, dbusType, unixFDs);
         }
         else if constexpr (IsViewlikeType<TOVerride>)
         {
           decltype(GetViewlikeTypeOf<T>()) castData{static_cast<std::remove_reference_t<T>>(data)};
-          MarshalDBusTypeImpl(castData, dbusType);
+          MarshalDBusTypeImpl(castData, dbusType, unixFDs);
         }
         else
         {
           TOVerride const* castData{static_cast<std::remove_reference_t<T> const*>(data)};
-          MarshalDBusTypeImpl(*castData, dbusType);
+          MarshalDBusTypeImpl(*castData, dbusType, unixFDs);
         }
       }};
 
@@ -302,7 +302,7 @@ namespace cxxbus
       }
     }
 
-    void MarshalData(std::vector<byte>& dbusType) const
+    void MarshalData(std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs) const
     {
       if (!std::holds_alternative<VariantData>(m_variantData))
       {
@@ -313,16 +313,17 @@ namespace cxxbus
 
       // We marshal a variant by marshalling its signature followed by the data (with padding of course)
       // Add signature + padding to data type
-      MarshalDBusTypeImpl(data.signature, dbusType);
+      MarshalDBusTypeImpl(data.signature, dbusType, unixFDs);
       ApplyPadding(dbusType, data.dataAlignment);
 
       if (std::holds_alternative<std::shared_ptr<void>>(data.data))
       {
-        data.vTable->marshalDataFunc(std::get<std::shared_ptr<void>>(data.data).get(), dbusType);
+        data.vTable->marshalDataFunc(std::get<std::shared_ptr<void>>(data.data).get(), dbusType, unixFDs);
       }
       else
       {
-        data.vTable->marshalDataFunc(std::get<std::array<byte, SMALL_BUFFER_SIZE>>(data.data).data(), dbusType);
+        data.vTable->marshalDataFunc(std::get<std::array<byte, SMALL_BUFFER_SIZE>>(data.data).data(), dbusType,
+                                     unixFDs);
       }
     }
 
@@ -476,22 +477,23 @@ namespace cxxbus
       return 1;  // Deserialized data alignment is 1
     }
 
-    void MarshalData(std::vector<byte>& dbusType) const
+    void MarshalData(std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs) const
     {
       VariantData const& data = std::get<VariantData>(m_variantData);
 
       // We marshal a variant by marshalling its signature followed by the data (with padding of course)
       // Add signature + padding to data type
-      MarshalDBusTypeImpl(data.signature, dbusType);
+      MarshalDBusTypeImpl(data.signature, dbusType, unixFDs);
       ApplyPadding(dbusType, data.dataAlignment);
 
       if (std::holds_alternative<std::array<byte, SMALL_BUFFER_SIZE>>(data.data))
       {
-        data.vTable->marshalDataFunc(std::get<std::array<byte, SMALL_BUFFER_SIZE>>(data.data).data(), dbusType);
+        data.vTable->marshalDataFunc(std::get<std::array<byte, SMALL_BUFFER_SIZE>>(data.data).data(), dbusType,
+                                     unixFDs);
       }
       else
       {
-        data.vTable->marshalDataFunc(std::get<std::string_view>(data.data).data(), dbusType);
+        data.vTable->marshalDataFunc(std::get<std::string_view>(data.data).data(), dbusType, unixFDs);
       }
     }
 
@@ -553,11 +555,8 @@ namespace cxxbus
   };
 
   template <IsDBusBasicFixedType T>
-  void MarshalBasicFixedType(T const& value, std::vector<byte>& dbusType)
+  void MarshalBasicFixedType(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
-    static_assert(!IsDBusUnixFD<T>,
-                  "UnixFDs should not be marshalled directly, only through 'DBusMessage::Parameter()'");
-
     // Fixed Type
     if constexpr (std::is_same_v<T, bool>)
     {
@@ -565,6 +564,19 @@ namespace cxxbus
       uint32_t boolConvertedVal{static_cast<uint32_t>(value ? 1 : 0)};
       dbusType.resize(dbusType.size() + sizeof(uint32_t), 0);
       std::memcpy(dbusType.data() + dbusType.size() - sizeof(uint32_t), &boolConvertedVal, sizeof(uint32_t));
+    }
+    else if constexpr (std::is_same_v<T, UnixFD>)
+    {
+      // Unix FDs are marshalled in the message body as a 'uint32_t' index for an out-of-band array
+      // so, here we marshal the index while also then storing the actual Unix FD into the output
+      // 'unixFDs' parameter
+
+      // Marshal the index -> Current size of the 'unixFDs' array
+      MarshalBasicFixedType<uint32_t>(static_cast<uint32_t>(unixFDs.size()), dbusType, unixFDs);
+
+      // Add the UnixFD into the output array
+      // We duplicate the FD here to ensure that the receiving client will receive a valid FD
+      unixFDs.push_back(value.Duplicate());
     }
     else
     {
@@ -574,7 +586,7 @@ namespace cxxbus
   }
 
   template <IsDBusBasicStringlikeType T>
-  void MarshalBasicStringlikeType(T const& value, std::vector<byte>& dbusType)
+  void MarshalBasicStringlikeType(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     std::string_view str;
     if constexpr (IsRawStringLiteral<T>)
@@ -597,12 +609,12 @@ namespace cxxbus
                   std::is_same_v<T, ObjectPathView> || std::is_same_v<T, DBusInterfaceNameView>)
     {
       // Encode the length as a uint32_t
-      MarshalBasicFixedType(static_cast<uint32_t>(size), dbusType);
+      MarshalBasicFixedType(static_cast<uint32_t>(size), dbusType, unixFDs);
     }
     else  // Signature
     {
       // Encode the length as a uint8_t
-      MarshalBasicFixedType(static_cast<uint8_t>(size), dbusType);
+      MarshalBasicFixedType(static_cast<uint8_t>(size), dbusType, unixFDs);
     }
 
     size_t const oldSize{dbusType.size()};
@@ -611,11 +623,11 @@ namespace cxxbus
   }
 
   template <IsDBusMultipleCompleteTypes T, size_t I, size_t MaxI>
-  void MarshalBasicMultipleCompleteTypes(T const& value, std::vector<byte>& dbusType)
+  void MarshalBasicMultipleCompleteTypes(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     using ElemType = typename std::tuple_element_t<I, typename T::type>;
 
-    MarshalDBusTypeImpl<ElemType>(std::get<I>(value.GetTypes()), dbusType);
+    MarshalDBusTypeImpl<ElemType>(std::get<I>(value.GetTypes()), dbusType, unixFDs);
 
     if constexpr (I < MaxI - 1)
     {
@@ -625,40 +637,40 @@ namespace cxxbus
   }
 
   template <IsDBusMultipleCompleteTypes T>
-  void MarshalBasicMultipleCompleteTypes(T const& value, std::vector<byte>& dbusType)
+  void MarshalBasicMultipleCompleteTypes(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
-    [&dbusType, &value]<size_t... Is>(std::index_sequence<Is...>)
+    [&dbusType, &value, &unixFDs]<size_t... Is>(std::index_sequence<Is...>)
     {
-      (MarshalBasicMultipleCompleteTypes<T, Is, std::tuple_size_v<typename T::type>>(value, dbusType), ...);
+      (MarshalBasicMultipleCompleteTypes<T, Is, std::tuple_size_v<typename T::type>>(value, dbusType, unixFDs), ...);
     }(std::make_index_sequence<std::tuple_size_v<typename T::type>>{});
   }
 
   template <IsDBusBasicType T>
-  void MarshalBasicType(T const& value, std::vector<byte>& dbusType)
+  void MarshalBasicType(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     if constexpr (IsDBusBasicFixedType<T>)
     {
-      MarshalBasicFixedType(value, dbusType);
+      MarshalBasicFixedType(value, dbusType, unixFDs);
     }
     else if constexpr (IsDBusBasicStringlikeType<T>)
     {
-      MarshalBasicStringlikeType(value, dbusType);
+      MarshalBasicStringlikeType(value, dbusType, unixFDs);
     }
     else
     {
-      MarshalBasicMultipleCompleteTypes(value, dbusType);
+      MarshalBasicMultipleCompleteTypes(value, dbusType, unixFDs);
     }
   }
 
   template <IsDBusArray T>
-  void MarshalDBusArray(T const& value, std::vector<byte>& dbusType)
+  void MarshalDBusArray(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     using ContainedType = typename T::value_type;
 
     // std::vector<bool> has no `data()` member ...
     if constexpr (IsDBusBasicFixedType<ContainedType> && !std::is_same_v<ContainedType, bool>)
     {
-      MarshalBasicFixedType<uint32_t>(value.size() * sizeof(ContainedType), dbusType);
+      MarshalBasicFixedType<uint32_t>(value.size() * sizeof(ContainedType), dbusType, unixFDs);
       ApplyPadding(dbusType, GetAlignmentOfDBusType<ContainedType>());
       dbusType.insert(dbusType.end(), reinterpret_cast<byte const*>(value.data()),
                       reinterpret_cast<byte const*>(value.data()) + value.size() * sizeof(ContainedType));
@@ -668,7 +680,7 @@ namespace cxxbus
       uint8_t const alignment = GetAlignmentOfDBusType<ContainedType>();
 
       // Marshal a temporary u32, we'll replace it with the actual size later
-      MarshalBasicFixedType(0, dbusType);
+      MarshalBasicFixedType(0, dbusType, unixFDs);
       size_t sizePos{dbusType.size() - sizeof(uint32_t)};
 
       ApplyPadding(dbusType, alignment);
@@ -676,7 +688,7 @@ namespace cxxbus
 
       for (auto const& [index, elem] : std::views::enumerate(value))
       {
-        MarshalDBusTypeImpl(elem, dbusType);
+        MarshalDBusTypeImpl(elem, dbusType, unixFDs);
         if (index < static_cast<int32_t>(value.size()) - 1)
         {
           // Not last element, so add padding if required
@@ -697,11 +709,11 @@ namespace cxxbus
   }
 
   template <IsDBusStruct T, size_t I, size_t MaxI>
-  void MarshalDBusStruct(T const& value, std::vector<byte>& dbusType)
+  void MarshalDBusStruct(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     using ElemType = typename std::tuple_element_t<I, T>;
 
-    MarshalDBusTypeImpl<ElemType>(std::get<I>(value), dbusType);
+    MarshalDBusTypeImpl<ElemType>(std::get<I>(value), dbusType, unixFDs);
 
     if constexpr (I < MaxI - 1)
     {
@@ -718,16 +730,16 @@ namespace cxxbus
   }
 
   template <IsDBusStruct T>
-  void MarshalDBusStruct(T const& value, std::vector<byte>& dbusType)
+  void MarshalDBusStruct(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     constexpr size_t structSize{std::tuple_size_v<T>};
 
-    [&dbusType, &value]<size_t... Is>(std::index_sequence<Is...>)
-    { (MarshalDBusStruct<T, Is, structSize>(value, dbusType), ...); }(std::make_index_sequence<structSize>{});
+    [&dbusType, &value, &unixFDs]<size_t... Is>(std::index_sequence<Is...>)
+    { (MarshalDBusStruct<T, Is, structSize>(value, dbusType, unixFDs), ...); }(std::make_index_sequence<structSize>{});
   }
 
   template <IsDBusType T>
-  void MarshalDBusMap(T const& value, std::vector<byte>& dbusType)
+  void MarshalDBusMap(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     // DBus dictionaries are defined as an Array of Dictionary Entries which are just Structs.
     // Therefore they're marshalled similar to Arrays of Structs
@@ -746,7 +758,7 @@ namespace cxxbus
         ApplyPadding(tempBuffer, alignment);
       }
 
-      MarshalDBusTypeImpl(it->first, tempBuffer);
+      MarshalDBusTypeImpl(it->first, tempBuffer, unixFDs);
 
       if constexpr (IsDBusMap<typename T::mapped_type>)
       {
@@ -758,12 +770,12 @@ namespace cxxbus
         ApplyPadding(tempBuffer, GetAlignmentOfDBusType<typename T::mapped_type>());
       }
 
-      MarshalDBusTypeImpl(it->second, tempBuffer);
+      MarshalDBusTypeImpl(it->second, tempBuffer, unixFDs);
     }
 
     // First we marshal a uint32_t fiving the length of the array (in bytes), followed by padding to the array's element
     // type boundary
-    MarshalBasicFixedType(static_cast<uint32_t>(tempBuffer.size()), dbusType);
+    MarshalBasicFixedType(static_cast<uint32_t>(tempBuffer.size()), dbusType, unixFDs);
 
     ApplyPadding(dbusType, alignment);
 
@@ -781,29 +793,29 @@ namespace cxxbus
   }
 
   template <IsDBusVariant T>
-  void MarshalDBusVariant(T const& value, std::vector<byte>& dbusType)
+  void MarshalDBusVariant(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
-    value.MarshalData(dbusType);
+    value.MarshalData(dbusType, unixFDs);
   }
 
   template <IsDBusContainer T>
-  void MarshalDBusContainer(T const& value, std::vector<byte>& dbusType)
+  void MarshalDBusContainer(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     if constexpr (IsDBusArray<T>)
     {
-      MarshalDBusArray(value, dbusType);
+      MarshalDBusArray(value, dbusType, unixFDs);
     }
     else if constexpr (IsDBusStruct<T>)
     {
-      MarshalDBusStruct(value, dbusType);
+      MarshalDBusStruct(value, dbusType, unixFDs);
     }
     else if constexpr (IsDBusMap<T>)
     {
-      MarshalDBusMap(value, dbusType);
+      MarshalDBusMap(value, dbusType, unixFDs);
     }
     else if constexpr (IsDBusVariant<T> || IsDBusFastVariant<T>)
     {
-      MarshalDBusVariant(value, dbusType);
+      MarshalDBusVariant(value, dbusType, unixFDs);
     }
     else
     {
@@ -815,15 +827,15 @@ namespace cxxbus
   }
 
   template <IsDBusType T>
-  void MarshalDBusTypeImpl(T const& value, std::vector<byte>& dbusType)
+  void MarshalDBusTypeImpl(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs)
   {
     if constexpr (IsDBusBasicType<T>)
     {
-      MarshalBasicType(value, dbusType);
+      MarshalBasicType(value, dbusType, unixFDs);
     }
     else if constexpr (IsDBusContainer<T>)
     {
-      MarshalDBusContainer(value, dbusType);
+      MarshalDBusContainer(value, dbusType, unixFDs);
     }
     else
     {
@@ -832,10 +844,21 @@ namespace cxxbus
   }
 
   template <IsDBusType T>
-  std::vector<byte> MarshalDBusType(T const& value)
+  std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType(T const& value)
   {
     std::vector<byte> dbusType{};
-    MarshalDBusTypeImpl(value, dbusType);
+    std::vector<UnixFD> unixFDs{};
+    MarshalDBusTypeImpl(value, dbusType, unixFDs);
+    return std::make_pair(std::move(dbusType), std::move(unixFDs));
+  }
+
+  // This function should NEVER be used outside of testing code or in VERY specific circumstances
+  template <IsDBusType T>
+  std::vector<byte> MarshalDBusTypeNoUnixFD(T const& value)
+  {
+    std::vector<byte> dbusType{};
+    std::vector<UnixFD> unixFDs{};
+    MarshalDBusTypeImpl(value, dbusType, unixFDs);
     return dbusType;
   }
 
@@ -1387,56 +1410,74 @@ namespace cxxbus
   extern template class MultipleCompleteTypes<std::string, std::string, Variant>;
   extern template class MultipleCompleteTypes<uint8_t, uint8_t, uint8_t, uint8_t, uint32_t, uint32_t>;
 
-  extern template std::vector<byte> MarshalDBusType<bool>(bool const&);
-  extern template std::vector<byte> MarshalDBusType<uint8_t>(uint8_t const&);
-  extern template std::vector<byte> MarshalDBusType<uint16_t>(uint16_t const&);
-  extern template std::vector<byte> MarshalDBusType<int16_t>(int16_t const&);
-  extern template std::vector<byte> MarshalDBusType<uint32_t>(uint32_t const&);
-  extern template std::vector<byte> MarshalDBusType<int32_t>(int32_t const&);
-  extern template std::vector<byte> MarshalDBusType<uint64_t>(uint64_t const&);
-  extern template std::vector<byte> MarshalDBusType<int64_t>(int64_t const&);
-  extern template std::vector<byte> MarshalDBusType<float>(float const&);
-  extern template std::vector<byte> MarshalDBusType<double>(double const&);
-  extern template std::vector<byte> MarshalDBusType<std::string>(std::string const&);
-  extern template std::vector<byte> MarshalDBusType<std::string_view>(std::string_view const&);
-  extern template std::vector<byte> MarshalDBusType<char const*>(char const* const&);
-  extern template std::vector<byte> MarshalDBusType<Variant>(Variant const&);
-  extern template std::vector<byte> MarshalDBusType<Signature>(Signature const&);
-  extern template std::vector<byte> MarshalDBusType<ObjectPath>(ObjectPath const&);
-  extern template std::vector<byte> MarshalDBusType<DBusInterfaceName>(DBusInterfaceName const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<bool>(bool const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<uint8_t>(uint8_t const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<uint16_t>(uint16_t const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<int16_t>(int16_t const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<uint32_t>(uint32_t const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<int32_t>(int32_t const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<uint64_t>(uint64_t const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<int64_t>(int64_t const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<float>(float const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<double>(double const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::string>(std::string const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::string_view>(
+      std::string_view const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<char const*>(char const* const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<Variant>(Variant const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<Signature>(Signature const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<ObjectPath>(ObjectPath const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<DBusInterfaceName>(
+      DBusInterfaceName const&);
 
-  extern template std::vector<byte> MarshalDBusType<std::vector<bool>>(std::vector<bool> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<uint8_t>>(std::vector<uint8_t> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<uint16_t>>(std::vector<uint16_t> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<int16_t>>(std::vector<int16_t> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<uint32_t>>(std::vector<uint32_t> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<int32_t>>(std::vector<int32_t> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<uint64_t>>(std::vector<uint64_t> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<int64_t>>(std::vector<int64_t> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<float>>(std::vector<float> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<double>>(std::vector<double> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<std::string>>(std::vector<std::string> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<std::string_view>>(
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<bool>>(
+      std::vector<bool> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<uint8_t>>(
+      std::vector<uint8_t> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<uint16_t>>(
+      std::vector<uint16_t> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<int16_t>>(
+      std::vector<int16_t> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<uint32_t>>(
+      std::vector<uint32_t> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<int32_t>>(
+      std::vector<int32_t> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<uint64_t>>(
+      std::vector<uint64_t> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<int64_t>>(
+      std::vector<int64_t> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<float>>(
+      std::vector<float> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<double>>(
+      std::vector<double> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<std::string>>(
+      std::vector<std::string> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<std::string_view>>(
       std::vector<std::string_view> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<char const*>>(std::vector<char const*> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<Variant>>(std::vector<Variant> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<Signature>>(std::vector<Signature> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<ObjectPath>>(std::vector<ObjectPath> const&);
-  extern template std::vector<byte> MarshalDBusType<std::vector<DBusInterfaceName>>(
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<char const*>>(
+      std::vector<char const*> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<Variant>>(
+      std::vector<Variant> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<Signature>>(
+      std::vector<Signature> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<ObjectPath>>(
+      std::vector<ObjectPath> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::vector<DBusInterfaceName>>(
       std::vector<DBusInterfaceName> const&);
 
-  extern template std::vector<byte> MarshalDBusType<std::map<std::string, std::string>>(
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::map<std::string, std::string>>(
       std::map<std::string, std::string> const&);
-  extern template std::vector<byte> MarshalDBusType<std::map<std::string, Variant>>(
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<std::map<std::string, Variant>>(
       std::map<std::string, Variant> const&);
 
-  extern template std::vector<byte> MarshalDBusType<MultipleCompleteTypes<std::string>>(
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<MultipleCompleteTypes<std::string>>(
       MultipleCompleteTypes<std::string> const&);
-  extern template std::vector<byte> MarshalDBusType<MultipleCompleteTypes<std::string, std::string>>(
-      MultipleCompleteTypes<std::string, std::string> const&);
-  extern template std::vector<byte> MarshalDBusType<MultipleCompleteTypes<std::string, std::string, Variant>>(
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>> MarshalDBusType<
+      MultipleCompleteTypes<std::string, std::string>>(MultipleCompleteTypes<std::string, std::string> const&);
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>>
+  MarshalDBusType<MultipleCompleteTypes<std::string, std::string, Variant>>(
       MultipleCompleteTypes<std::string, std::string, Variant> const&);
-  extern template std::vector<byte>
+  extern template std::pair<std::vector<byte>, std::vector<UnixFD>>
   MarshalDBusType<MultipleCompleteTypes<uint8_t, uint8_t, uint8_t, uint8_t, uint32_t, uint32_t>>(
       MultipleCompleteTypes<uint8_t, uint8_t, uint8_t, uint8_t, uint32_t, uint32_t> const&);
 }  // namespace cxxbus

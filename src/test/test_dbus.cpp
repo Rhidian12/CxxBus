@@ -34,7 +34,7 @@ namespace
 {
   IncomingDBusMessage MakeSignalMessage(std::string const& param)
   {
-    std::vector<byte> serializedParam = MarshalDBusType(param);
+    auto [serializedParam, _] = MarshalDBusType(param);
     std::vector<byte> fullMessageBytes{
         'l',  0x04, 0x00, 0x01,  // endian, type, flags, version
         0x00, 0x00, 0x00, 0x00,  // body length = TO BE FILLED IN
@@ -1469,6 +1469,78 @@ TYPED_TEST(DBusConnectionTestSuite, TestNegotiatingUnixFDs)
         co_await this->conn->SendMessage(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
                                              .Destination("com.dbus.CxxTest2")
                                              .Parameter(UnixFD{randomFD})));
+
+    co_await conn2->Close();
+  };
+}
+
+TYPED_TEST(DBusConnectionTestSuite, TestUnixFDClosedBeforeSend)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    // Client must request to negotiate unix file descriptors
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"},
+                              .negotiateUnixFDs = true});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"},
+                              .negotiateUnixFDs = true});
+
+    FILE* randomFile = tmpfile();
+    int randomFD = ::fileno(randomFile);
+
+    boost::asio::experimental::channel<void(boost::system::error_code)> chann{this->ioService, 1};
+
+    co_await conn2->RegisterObjectPathHandler(
+        ObjectPath{"/com/dbus/CxxTest2/Method"},
+        [conn2, &chann](IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+        {
+          LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
+
+          EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 1);
+
+          // Wait for the FD to get closed
+          co_await chann.async_receive(boost::asio::use_awaitable);
+
+          // The old Unix FD has been closed, but CxxBus should have kept a
+          // duplicate open for us to use
+          // So, let's try to duplicate this one which should succeed if the FD is
+          // still open
+
+          EXPECT_NE(::dup(static_cast<int32_t>(msg.Get<UnixFD>())), -1);
+          co_return;
+        });
+
+    // First, send our message with a still valid FD
+    EXPECT_NO_THROW(
+        co_await this->conn->SendMessageNoReply(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                                                    .Destination("com.dbus.CxxTest2")
+                                                    .Parameter(UnixFD{randomFD})));
+
+    // After having sent the message, close our file descriptor
+    EXPECT_EQ(::close(randomFD), 0);
+
+    // Finally, let the handler run
+    co_await chann.async_send({}, boost::asio::use_awaitable);
+
+    // Now let's do this a second time, but this time, first we just make the message THEN close the FD and only then
+    // send the message
+    randomFile = tmpfile();
+    randomFD = ::fileno(randomFile);
+
+    DBusMessage msg = DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                          .Destination("com.dbus.CxxTest2")
+                          .Parameter(UnixFD{randomFD});
+
+    // Before sending the message, but after having passed it to the message, close the FD
+    EXPECT_EQ(::close(randomFD), 0);
+
+    EXPECT_NO_THROW(co_await this->conn->SendMessageNoReply(std::move(msg)));
+
+    // Finally, let the handler run
+    co_await chann.async_send({}, boost::asio::use_awaitable);
 
     co_await conn2->Close();
   };

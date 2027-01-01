@@ -130,6 +130,8 @@ namespace cxxbus
 
     explicit operator int32_t() const noexcept;
 
+    UnixFD Duplicate() const;
+
     bool operator==(UnixFD const&) const noexcept = default;
     bool operator==(int32_t const other) const noexcept;
   };

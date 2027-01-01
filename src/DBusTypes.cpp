@@ -29,6 +29,7 @@
 #include <string>
 
 #include "DBusHelpers.h"
+#include "Log.h"
 
 namespace cxxbus
 {
@@ -133,6 +134,18 @@ namespace cxxbus
   UnixFD::operator int32_t() const noexcept
   {
     return m_fd;
+  }
+
+  UnixFD UnixFD::Duplicate() const
+  {
+    int32_t fd = ::dup(m_fd);
+    if (fd == -1)
+    {
+      LOG_ERROR(LOGGER, "The Unix FD could not be duplicated: {}", ::strerror(errno));
+      throw std::runtime_error{std::format("The Unix FD could not be duplicated: {}", ::strerror(errno))};
+    }
+
+    return UnixFD{fd};
   }
 
   bool UnixFD::operator==(int32_t const other) const noexcept

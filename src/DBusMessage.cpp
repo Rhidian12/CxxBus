@@ -195,7 +195,7 @@ namespace cxxbus
               std::move(headerFields)                                // Our array of header fields
       };
 
-      std::vector<byte> dbusMessage{MarshalDBusType(header)};
+      auto [dbusMessage, _] = MarshalDBusType(header);
       ApplyPadding(dbusMessage, MESSAGE_HEADER_PADDING);
 
       // dbusMessage.reserve(dbusMessage.size() + messageBody.size());
