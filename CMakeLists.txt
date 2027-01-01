@@ -32,6 +32,7 @@ set(CXXBUS_MAX_CONCURRENT_MESSAGES 56 CACHE STRING "Set the max nr of concurrent
 set(CXXBUS_MIN_LARGE_BUFFER_SIZE 128 CACHE STRING "Set the minimum size of a large buffer in CxxBus. This is used to handle large message payloads. The lower this number, the more messages will be pooled, at the cost of more memory usage. Value is in KiB")
 set(CXXBUS_MAX_LARGE_BUFFER_SIZE 20 CACHE STRING "Set the maximum size of a large buffer in CxxBus. This is used to handle large message payloads. The higher this number, the more messages will be pooled, at the cost of more memory usage. Value is in MiB")
 set(CXXBUS_NR_OF_LARGE_BUFFERS 8 CACHE STRING "Set the maximum amount of large buffers that CxxBus will use to handle large message payloads. The higher this number, the more concurrent messages can use a large buffer at the cost of more memory.")
+set(CXXBUS_MAX_UNIX_FILEDESCRIPTORS 8 CACHE STRING "Set the maximum amount of unix file descriptors that can be sent alongside a message")
 
 if(CXXBUS_SANITIZERS)
   set(CXXBUS_ASAN ON)
@@ -60,6 +61,7 @@ message(STATUS "  CXXBUS_MAX_CONCURRENT_MESSAGES: ${CXXBUS_MAX_CONCURRENT_MESSAG
 message(STATUS "  CXXBUS_MIN_LARGE_BUFFER_SIZE: ${CXXBUS_MIN_LARGE_BUFFER_SIZE}KiB")
 message(STATUS "  CXXBUS_MAX_LARGE_BUFFER_SIZE: ${CXXBUS_MAX_LARGE_BUFFER_SIZE}MiB")
 message(STATUS "  CXXBUS_NR_OF_LARGE_BUFFERS: ${CXXBUS_NR_OF_LARGE_BUFFERS}")
+message(STATUS "  CXXBUS_MAX_UNIX_FILEDESCRIPTORS: ${CXXBUS_MAX_UNIX_FILEDESCRIPTORS}")
 message(STATUS "")
 
 if(NOT "${CXXBUS_LOGLEVEL}" STREQUAL "")
@@ -80,6 +82,10 @@ endif()
 
 if(CXXBUS_NR_OF_LARGE_BUFFERS)
   add_compile_definitions(CXXBUS_NR_OF_LARGE_BUFFERS=${CXXBUS_NR_OF_LARGE_BUFFERS})
+endif()
+
+if(CXXBUS_MAX_UNIX_FILEDESCRIPTORS)
+  add_compile_definitions(CXXBUS_MAX_NR_UNIX_FDS=${CXXBUS_MAX_UNIX_FILEDESCRIPTORS})
 endif()
 
 if(CXXBUS_ASAN)

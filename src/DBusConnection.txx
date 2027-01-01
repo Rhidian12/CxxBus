@@ -979,6 +979,15 @@ namespace cxxbus
 
     if (std::vector<UnixFD> const& fds = message.GetUnixFDs(); !fds.empty())
     {
+      // We support at most 'CXXBUS_MAX_NR_UNIX_FDS' of file descriptors per message
+      if (fds.size() > CXXBUS_MAX_NR_UNIX_FDS)
+      {
+        LOG_ERROR(LOGGER, "CxxBus only supports a maximum of '{}' file descriptors per message being sent",
+                  CXXBUS_MAX_NR_UNIX_FDS);
+        throw WriteError{std::format("CxxBus only supports a maximum of '{}' file descriptors per message being sent",
+                                     CXXBUS_MAX_NR_UNIX_FDS)};
+      }
+
       // We have UnixFDs, we need to write these out-of-band, meaning we'll have to write these in a special way
       // https://think-async.com/Asio/asio-1.38.2/src/examples/cpp11/local/fd_passing_stream_server.cpp
       msghdr msg{};
@@ -991,18 +1000,22 @@ namespace cxxbus
 
       // Buffer needs to be aligned to cmsghdr as CMSG_FIRSTHDR will be reusing this buffer as if it were
       // a 'cmsghdr' structure
-      alignas(cmsghdr) char ancillaryDataBuff[CMSG_SPACE(sizeof(int))]{};
+      alignas(cmsghdr) char ancillaryDataBuff[CMSG_SPACE(CXXBUS_MAX_NR_UNIX_FDS * sizeof(int32_t))]{};
       msg.msg_control = ancillaryDataBuff;
-      msg.msg_controllen = sizeof(ancillaryDataBuff);
+      msg.msg_controllen = CMSG_SPACE(fds.size() * sizeof(int32_t));
 
       cmsghdr* cmsg = CMSG_FIRSTHDR(&msg);
-      cmsg->cmsg_len = CMSG_LEN(sizeof(int));
+      cmsg->cmsg_len = CMSG_LEN(fds.size() * sizeof(int32_t));
       cmsg->cmsg_level = SOL_SOCKET;
       cmsg->cmsg_type = SCM_RIGHTS;
 
-      // TODO: Only supports 1 FD instead of an array
-      int32_t fd = static_cast<int32_t>(fds.front());
-      std::memcpy(CMSG_DATA(cmsg), &fd, sizeof(int32_t));
+      int32_t castFDs[CXXBUS_MAX_NR_UNIX_FDS]{};
+      for (size_t i{}; i < fds.size(); ++i)
+      {
+        castFDs[i] = static_cast<int32_t>(fds[i]);
+      }
+
+      std::memcpy(CMSG_DATA(cmsg), castFDs, fds.size() * sizeof(int32_t));
 
       ssize_t sentBytes{};
       do
@@ -1724,8 +1737,7 @@ namespace cxxbus
           iovec iov{.iov_base = buffer.data.get() + buffer.currSize, .iov_len = buffer.currCapacity - buffer.currSize};
           // Buffer needs to be aligned to cmsghdr as CMSG_FIRSTHDR will be reusing this buffer as if it were
           // a 'cmsghdr' structure
-          // TODO: Only supports 1 FD
-          alignas(cmsghdr) char ancillaryDataBuff[CMSG_SPACE(sizeof(int32_t))];
+          alignas(cmsghdr) char ancillaryDataBuff[CXXBUS_MAX_NR_UNIX_FDS * CMSG_SPACE(sizeof(int32_t))];
 
           msghdr msg{};
           msg.msg_iov = &iov;
@@ -1784,8 +1796,7 @@ namespace cxxbus
           // Update our buffer pointer
           buffer.currSize += readBytes;
 
-          // TODO: Only supports 1 FD
-          int32_t fd{};
+          int32_t fds[CXXBUS_MAX_NR_UNIX_FDS]{};
           size_t nrOfFDs{};
           // Collect any ancillary data if there is any
           cmsghdr* header{CMSG_FIRSTHDR(&msg)};
@@ -1804,16 +1815,16 @@ namespace cxxbus
               // have if we subtract our full size - a size with no data finally, we divide by 'sizeof(int)' as our FDs
               // are integers
               nrOfFDs = (header->cmsg_len - CMSG_LEN(0)) / sizeof(int32_t);
-              std::memcpy(&fd, CMSG_DATA(header), sizeof(int32_t));
+              std::memcpy(fds, CMSG_DATA(header), nrOfFDs * sizeof(int32_t));
             }
 
             // Check the next header
             header = CMSG_NXTHDR(&msg, header);
           }
 
-          if (nrOfFDs > 0)
+          for (size_t i{}; i < nrOfFDs; ++i)
           {
-            unixFDs.push_back(UnixFD{fd});
+            unixFDs.push_back(UnixFD{fds[i]});
           }
         }  // End of the loop that reads data from the socket until we have a full message
 

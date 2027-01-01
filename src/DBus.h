@@ -670,7 +670,8 @@ namespace cxxbus
     using ContainedType = typename T::value_type;
 
     // std::vector<bool> has no `data()` member ...
-    if constexpr (IsDBusBasicFixedType<ContainedType> && !std::is_same_v<ContainedType, bool>)
+    if constexpr (IsDBusBasicFixedType<ContainedType> && !std::is_same_v<ContainedType, bool> &&
+                  !std::is_same_v<ContainedType, UnixFD>)
     {
       MarshalBasicFixedType<uint32_t>(value.size() * sizeof(ContainedType), dbusType, unixFDs);
       ApplyPadding(dbusType, GetAlignmentOfDBusType<ContainedType>());

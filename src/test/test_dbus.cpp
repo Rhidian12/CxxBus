@@ -1592,3 +1592,57 @@ TYPED_TEST(DBusConnectionTestSuite, TestFDsInVariants)
     co_await conn2->Close();
   };
 }
+
+TYPED_TEST(DBusConnectionTestSuite, TestSendingMultipleFDs)
+{
+  this->coroutineToRun = [this]() -> boost::asio::awaitable<void>
+  {
+    // Client must request to negotiate unix file descriptors
+    this->conn = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest"},
+                              .negotiateUnixFDs = true});
+    auto conn2 = co_await TypeParam::ConnectToBus(
+        this->ioService, BusType::SESSION,
+        DBusConnectionOptions{.wellKnownNameToRequest = DBusWellKnownName{"com.dbus.CxxTest2"},
+                              .negotiateUnixFDs = true});
+
+    std::vector<UnixFD> fds{};
+    for (int i{}; i < 4; ++i)
+    {
+      FILE* randomFile = tmpfile();
+      fds.push_back(UnixFD{::fileno(randomFile)});
+    }
+
+    co_await conn2->RegisterObjectPathHandler(
+        ObjectPath{"/com/dbus/CxxTest2/Method"},
+        [conn2, fds](IncomingDBusMessage const& msg) -> boost::asio::awaitable<void>
+        {
+          LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
+
+          EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 4);
+
+          std::vector<UnixFD> unixFDs = msg.Get<std::vector<UnixFD>>();
+
+          for (UnixFD const& fd : unixFDs)
+          {
+            // Let's verify though that the old FD is still alive
+            EXPECT_NE(::dup(static_cast<int32_t>(fd)), -1);
+          }
+
+          co_return co_await conn2->SendMessageNoReply(DBusMessage::Reply(msg));
+        });
+
+    EXPECT_NO_THROW(
+        co_await this->conn->SendMessage(DBusMessage::Method("Method", ObjectPath{"/com/dbus/CxxTest2/Method"})
+                                             .Destination("com.dbus.CxxTest2")
+                                             .Parameter(fds)));
+
+    for (UnixFD const& unixFD : fds)
+    {
+      ::close(static_cast<int32_t>(unixFD));
+    }
+
+    co_await conn2->Close();
+  };
+}
