@@ -111,19 +111,7 @@ namespace cxxbus
     template <IsDBusType T>
     T Get() const
     {
-      // TODO: Just like in 'DBusMessage' this doesn't really make sense
-      // This does not take any container type into account
-      // Do I pass an array of Unix FDs everywhere?
-      // I think that might be the easiest, especially if I default the argument everywhere so I don't have to change
-      // all the callsites but how would I get the data out of it then? References can't have default arguments.
-      // Changing the return type means changing all call sites ... Maybe I just bite the bullet? I don't see a way
-      // around it tbh and 'UnmarshalDBusType' is not meant to be public API anyway
-      if constexpr (IsDBusUnixFD<std::decay_t<T>>)
-      {
-        return m_unixFDs.front();
-      }
-
-      return UnmarshalDBusType<T>(GetMessageBody(), m_header.GetSignature().GetSignature());
+      return UnmarshalDBusType<T>(GetMessageBody(), m_header.GetSignature().GetSignature(), m_unixFDs);
     }
 
     // Do we have any arguments in our message body?

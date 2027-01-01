@@ -77,7 +77,7 @@ namespace cxxbus
   void MarshalDBusTypeImpl(T const& value, std::vector<byte>& dbusType, std::vector<UnixFD>& unixFDs);
 
   template <IsDBusType T>
-  T UnmarshalDBusTypeImpl(std::span<byte const> dbusType, uint32_t& arrPointer);
+  T UnmarshalDBusTypeImpl(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs);
 
   struct InPlaceT
   {
@@ -144,8 +144,9 @@ namespace cxxbus
     {
       Signature signature;
       std::variant<std::shared_ptr<std::vector<byte>>, std::array<byte, SMALL_BUFFER_SIZE>> data;
+      std::vector<UnixFD> unixFDs;
 
-      auto operator<=>(DeserializedVariantData const&) const noexcept = default;
+      bool operator==(DeserializedVariantData const&) const noexcept = default;
     };
 
     std::variant<VariantData, DeserializedVariantData, std::monostate> m_variantData;
@@ -217,17 +218,18 @@ namespace cxxbus
       return variant;
     }
 
-    Variant(DeserializedVariantTag, Signature&& signature, std::vector<byte>&& data)
+    Variant(DeserializedVariantTag, Signature&& signature, std::vector<byte>&& data, std::vector<UnixFD> const& unixFDs)
       : m_variantData{std::monostate{}}
     {
       m_variantData.emplace<DeserializedVariantData>(std::move(signature),
-                                                     std::make_shared<std::vector<byte>>(std::move(data)));
+                                                     std::make_shared<std::vector<byte>>(std::move(data)), unixFDs);
     }
 
-    Variant(DeserializedVariantTag, Signature&& signature, std::array<byte, SMALL_BUFFER_SIZE>&& data)
+    Variant(DeserializedVariantTag, Signature&& signature, std::array<byte, SMALL_BUFFER_SIZE>&& data,
+            std::vector<UnixFD> const& unixFDs)
       : m_variantData{std::monostate{}}
     {
-      m_variantData.emplace<DeserializedVariantData>(std::move(signature), std::move(data));
+      m_variantData.emplace<DeserializedVariantData>(std::move(signature), std::move(data), unixFDs);
     }
 
     Variant(Variant const& other)
@@ -241,7 +243,7 @@ namespace cxxbus
       else if (std::holds_alternative<DeserializedVariantData>(other.m_variantData))
       {
         DeserializedVariantData const& data = std::get<DeserializedVariantData>(other.m_variantData);
-        m_variantData.emplace<DeserializedVariantData>(data.signature, data.data);
+        m_variantData.emplace<DeserializedVariantData>(data.signature, data.data, data.unixFDs);
       }
     }
 
@@ -265,7 +267,7 @@ namespace cxxbus
       else if (std::holds_alternative<DeserializedVariantData>(other.m_variantData))
       {
         DeserializedVariantData const& data = std::get<DeserializedVariantData>(other.m_variantData);
-        m_variantData.emplace<DeserializedVariantData>(data.signature, data.data);
+        m_variantData.emplace<DeserializedVariantData>(data.signature, data.data, data.unixFDs);
       }
 
       return *this;
@@ -356,7 +358,7 @@ namespace cxxbus
       {
         bytes = std::get<std::array<byte, SMALL_BUFFER_SIZE>>(data.data);
       }
-      return UnmarshalDBusTypeImpl<T>(bytes, arrPointer);
+      return UnmarshalDBusTypeImpl<T>(bytes, arrPointer, data.unixFDs);
     }
 
     bool operator==(Variant const& other) const noexcept
@@ -511,7 +513,7 @@ namespace cxxbus
       }
 
       uint32_t arrPointer{};
-      return UnmarshalDBusTypeImpl<T>(data.data, arrPointer);
+      return UnmarshalDBusTypeImpl<T>(data.data, arrPointer, {});
     }
   };
 
@@ -881,7 +883,8 @@ namespace cxxbus
   };
 
   template <IsDBusBasicFixedType T>
-  T UnmarshalDBusBasicFixedType(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusBasicFixedType(std::span<byte const> dbusType, uint32_t& arrPointer,
+                                std::vector<UnixFD> const& unixFDs)
   {
     constexpr uint32_t minSize{std::is_same_v<T, bool> ? sizeof(uint32_t) : sizeof(T)};
 
@@ -902,6 +905,27 @@ namespace cxxbus
 
       arrPointer += sizeof(uint32_t);
     }
+    else if constexpr (std::is_same_v<T, UnixFD>)
+    {
+      // Unix FDs are stored as a u32 index in the message body referencing the out-of-band Unix FD array
+      // So, first, get the index
+      uint32_t index{UnmarshalDBusBasicFixedType<uint32_t>(dbusType, arrPointer, unixFDs)};
+
+      // Next, we can return this unix FD
+      if (index >= unixFDs.size()) [[unlikely]]
+      {
+        LOG_FATAL(LOGGER,
+                  "Trying to deserialize a Unix FD with index '{}' that is not present in our out-of-band data! Only "
+                  "received '{}' FDs out-of-band",
+                  index, unixFDs.size());
+        throw DBusMalformedInputError{std::format(
+            "Trying to deserialize a Unix FD with index '{}' that is not present in our out-of-band data! Only "
+            "received '{}' FDs out-of-band",
+            index, unixFDs.size())};
+      }
+
+      return unixFDs[index];
+    }
     else
     {
       std::memcpy(&value, dbusType.data() + arrPointer, sizeof(T));
@@ -913,18 +937,19 @@ namespace cxxbus
   }
 
   template <IsDBusBasicStringlikeType T>
-  T UnmarshalDBusBasicStringlikeType(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusBasicStringlikeType(std::span<byte const> dbusType, uint32_t& arrPointer,
+                                     std::vector<UnixFD> const& unixFDs)
   {
     uint32_t strLength{};
     if constexpr (IsString<T> || std::is_same_v<T, ObjectPath> || std::is_same_v<T, DBusInterfaceName> ||
                   std::is_same_v<T, ObjectPathView> || std::is_same_v<T, DBusInterfaceNameView>)
     {
-      strLength = UnmarshalDBusBasicFixedType<uint32_t>(dbusType, arrPointer);
+      strLength = UnmarshalDBusBasicFixedType<uint32_t>(dbusType, arrPointer, unixFDs);
     }
     else
     {
       // Signature needs to unmarshal a u8
-      strLength = static_cast<uint32_t>(UnmarshalDBusBasicFixedType<uint8_t>(dbusType, arrPointer));
+      strLength = static_cast<uint32_t>(UnmarshalDBusBasicFixedType<uint8_t>(dbusType, arrPointer, unixFDs));
     }
 
     if (strLength >= (dbusType.size() - arrPointer))
@@ -944,11 +969,12 @@ namespace cxxbus
   }
 
   template <IsDBusMultipleCompleteTypes T, size_t I, size_t MaxI>
-  auto UnmarshalDBusBasicMultipleCompleteTypes(std::span<byte const> dbusType, uint32_t& arrPointer)
+  auto UnmarshalDBusBasicMultipleCompleteTypes(std::span<byte const> dbusType, uint32_t& arrPointer,
+                                               std::vector<UnixFD> const& unixFDs)
   {
     using ElemType = typename std::tuple_element_t<I, typename T::type>;
 
-    ElemType elem = UnmarshalDBusTypeImpl<ElemType>(dbusType, arrPointer);
+    ElemType elem = UnmarshalDBusTypeImpl<ElemType>(dbusType, arrPointer, unixFDs);
 
     if constexpr (I < MaxI - 1)
     {
@@ -960,36 +986,37 @@ namespace cxxbus
   }
 
   template <IsDBusMultipleCompleteTypes T>
-  T UnmarshalDBusBasicMultipleCompleteTypes(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusBasicMultipleCompleteTypes(std::span<byte const> dbusType, uint32_t& arrPointer,
+                                            std::vector<UnixFD> const& unixFDs)
   {
-    return [&dbusType, &arrPointer]<size_t... Is>(std::index_sequence<Is...>) -> T
+    return [&dbusType, &arrPointer, &unixFDs]<size_t... Is>(std::index_sequence<Is...>) -> T
     {
-      return T{
-          UnmarshalDBusBasicMultipleCompleteTypes<T, Is, std::tuple_size_v<typename T::type>>(dbusType, arrPointer)...};
+      return T{UnmarshalDBusBasicMultipleCompleteTypes<T, Is, std::tuple_size_v<typename T::type>>(dbusType, arrPointer,
+                                                                                                   unixFDs)...};
     }(std::make_index_sequence<std::tuple_size_v<typename T::type>>{});
   }
 
   template <IsDBusBasicType T>
-  T UnmarshalDBusBasicType(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusBasicType(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs)
   {
     if constexpr (IsDBusBasicFixedType<T>)
     {
-      return UnmarshalDBusBasicFixedType<T>(dbusType, arrPointer);
+      return UnmarshalDBusBasicFixedType<T>(dbusType, arrPointer, unixFDs);
     }
     else if constexpr (IsDBusBasicStringlikeType<T>)
     {
-      return UnmarshalDBusBasicStringlikeType<T>(dbusType, arrPointer);
+      return UnmarshalDBusBasicStringlikeType<T>(dbusType, arrPointer, unixFDs);
     }
     else
     {
-      return UnmarshalDBusBasicMultipleCompleteTypes<T>(dbusType, arrPointer);
+      return UnmarshalDBusBasicMultipleCompleteTypes<T>(dbusType, arrPointer, unixFDs);
     }
   }
 
   template <IsDBusArray T>
-  T UnmarshalDBusArray(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusArray(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs)
   {
-    uint32_t const arrLength{UnmarshalDBusBasicFixedType<uint32_t>(dbusType, arrPointer)};
+    uint32_t const arrLength{UnmarshalDBusBasicFixedType<uint32_t>(dbusType, arrPointer, unixFDs)};
 
     if (arrLength >= 1 << 26) [[unlikely]]
     {
@@ -1069,11 +1096,11 @@ namespace cxxbus
                             vec.size(), arrLength - bytesRead)};
           }
 
-          vec[index++] = UnmarshalDBusTypeImpl<typename T::value_type>(dbusType, arrPointer);
+          vec[index++] = UnmarshalDBusTypeImpl<typename T::value_type>(dbusType, arrPointer, unixFDs);
         }
         else
         {
-          vec.push_back(UnmarshalDBusTypeImpl<typename T::value_type>(dbusType, arrPointer));
+          vec.push_back(UnmarshalDBusTypeImpl<typename T::value_type>(dbusType, arrPointer, unixFDs));
         }
         bytesRead += (arrPointer - oldPointer);
 
@@ -1101,11 +1128,11 @@ namespace cxxbus
   }
 
   template <IsDBusStruct T, size_t I, size_t MaxI>
-  auto UnmarshalDBusStruct(std::span<byte const> dbusType, uint32_t& arrPointer)
+  auto UnmarshalDBusStruct(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs)
   {
     using ElemType = typename std::tuple_element_t<I, T>;
 
-    ElemType elem = UnmarshalDBusTypeImpl<ElemType>(dbusType, arrPointer);
+    ElemType elem = UnmarshalDBusTypeImpl<ElemType>(dbusType, arrPointer, unixFDs);
 
     if constexpr (I < MaxI - 1)
     {
@@ -1124,21 +1151,21 @@ namespace cxxbus
   }
 
   template <IsDBusStruct T>
-  T UnmarshalDBusStruct(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusStruct(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs)
   {
-    return [&dbusType, &arrPointer]<size_t... Is>(std::index_sequence<Is...>) -> T
+    return [&dbusType, &arrPointer, &unixFDs]<size_t... Is>(std::index_sequence<Is...>) -> T
     {
-      return T{UnmarshalDBusStruct<T, Is, std::tuple_size_v<T>>(dbusType, arrPointer)...};
+      return T{UnmarshalDBusStruct<T, Is, std::tuple_size_v<T>>(dbusType, arrPointer, unixFDs)...};
     }(std::make_index_sequence<std::tuple_size_v<T>>{});
   }
 
   template <IsDBusMap T>
-  T UnmarshalDBusMap(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusMap(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs)
   {
     using KeyT = typename T::key_type;
     using MappedT = typename T::mapped_type;
 
-    uint32_t const mapLength{UnmarshalDBusTypeImpl<uint32_t>(dbusType, arrPointer)};
+    uint32_t const mapLength{UnmarshalDBusTypeImpl<uint32_t>(dbusType, arrPointer, unixFDs)};
 
     uint8_t const mapAlignment{GetAlignmentOfDBusType<T>()};
     uint8_t valueAlignment{};
@@ -1171,11 +1198,11 @@ namespace cxxbus
       while (bytesRead < mapLength)
       {
         oldArrPointer = arrPointer;
-        KeyT key{UnmarshalDBusTypeImpl<KeyT>(dbusType, arrPointer)};
+        KeyT key{UnmarshalDBusTypeImpl<KeyT>(dbusType, arrPointer, unixFDs)};
 
         SkipPadding(arrPointer, valueAlignment);
 
-        MappedT value{UnmarshalDBusTypeImpl<MappedT>(dbusType, arrPointer)};
+        MappedT value{UnmarshalDBusTypeImpl<MappedT>(dbusType, arrPointer, unixFDs)};
 
         map.emplace(std::move(key), std::move(value));
 
@@ -1199,9 +1226,9 @@ namespace cxxbus
   }
 
   template <IsDBusVariant T>
-  T UnmarshalDBusVariant(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusVariant(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs)
   {
-    Signature signature{UnmarshalDBusTypeImpl<Signature>(dbusType, arrPointer)};
+    Signature signature{UnmarshalDBusTypeImpl<Signature>(dbusType, arrPointer, unixFDs)};
     std::string sig{signature.GetSignature()};
     uint32_t oldArrPointer{arrPointer};
     SkipPadding(oldArrPointer, GetAlignmentOfSignature(sig[0]));
@@ -1225,12 +1252,12 @@ namespace cxxbus
         if (typeCode == DBusTypeCodes::SIGNATURE)
         {
           // read u8, then skip the rest of the string
-          strSize = UnmarshalDBusTypeImpl<uint8_t>(dbusType, arrPointer);
+          strSize = UnmarshalDBusTypeImpl<uint8_t>(dbusType, arrPointer, unixFDs);
         }
         else
         {
           // read u32, then skip the rest of the string
-          strSize = UnmarshalDBusTypeImpl<uint32_t>(dbusType, arrPointer);
+          strSize = UnmarshalDBusTypeImpl<uint32_t>(dbusType, arrPointer, unixFDs);
         }
         arrPointer += strSize + 1;
       }
@@ -1245,7 +1272,7 @@ namespace cxxbus
           case DBusTypeCodes::ARRAY:
           {
             // Read array size as u32 and skip the rest of the array
-            uint32_t arrSize = UnmarshalDBusTypeImpl<uint32_t>(dbusType, arrPointer);
+            uint32_t arrSize = UnmarshalDBusTypeImpl<uint32_t>(dbusType, arrPointer, unixFDs);
             // We increment 'i' here to get our actual array element
             SkipPadding(arrPointer, GetAlignmentOfSignature(sig[i + 1]));
             arrPointer += arrSize;
@@ -1269,7 +1296,7 @@ namespace cxxbus
           case DBusTypeCodes::VARIANT:
           {
             // Read the Signature
-            Signature tempSig = UnmarshalDBusTypeImpl<Signature>(dbusType, arrPointer);
+            Signature tempSig = UnmarshalDBusTypeImpl<Signature>(dbusType, arrPointer, unixFDs);
             // Add the signature to our signature here, just so we can parse it as well
             sig.insert(i + 1, tempSig.GetSignature());
           }
@@ -1296,17 +1323,19 @@ namespace cxxbus
 #if __cpp_lib_ranges_to_container
         variant = T{deserialized_variant_tag, std::move(signature),
                     std::move(std::ranges::to<std::vector>(dbusType | std::views::drop(oldArrPointer) |
-                                                           std::views::take(size)))};
+                                                           std::views::take(size))),
+                    unixFDs};
 #else
-        variant = T{deserialized_variant_tag, std::move(signature),
-                    std::vector<byte>(dbusType.begin() + oldArrPointer, dbusType.begin() + oldArrPointer + size)};
+        variant =
+            T{deserialized_variant_tag, std::move(signature),
+              std::vector<byte>(dbusType.begin() + oldArrPointer, dbusType.begin() + oldArrPointer + size), unixFDs};
 #endif
       }
       else
       {
         std::array<byte, Variant::SMALL_BUFFER_SIZE> arr;
         std::memcpy(arr.data(), dbusType.data() + oldArrPointer, size);
-        variant = T{deserialized_variant_tag, std::move(signature), std::move(arr)};
+        variant = T{deserialized_variant_tag, std::move(signature), std::move(arr), unixFDs};
       }
     }
 
@@ -1314,41 +1343,42 @@ namespace cxxbus
   }
 
   template <IsDBusContainer T>
-  T UnmarshalDBusContainer(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusContainer(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs)
   {
     if constexpr (IsDBusArray<T>)
     {
-      return UnmarshalDBusArray<T>(dbusType, arrPointer);
+      return UnmarshalDBusArray<T>(dbusType, arrPointer, unixFDs);
     }
     else if constexpr (IsDBusStruct<T>)
     {
-      return UnmarshalDBusStruct<T>(dbusType, arrPointer);
+      return UnmarshalDBusStruct<T>(dbusType, arrPointer, unixFDs);
     }
     else if constexpr (IsDBusMap<T>)
     {
-      return UnmarshalDBusMap<T>(dbusType, arrPointer);
+      return UnmarshalDBusMap<T>(dbusType, arrPointer, unixFDs);
     }
     else if constexpr (IsDBusVariant<T>)
     {
-      return UnmarshalDBusVariant<T>(dbusType, arrPointer);
+      return UnmarshalDBusVariant<T>(dbusType, arrPointer, unixFDs);
     }
   }
 
   template <IsDBusType T>
-  T UnmarshalDBusTypeImpl(std::span<byte const> dbusType, uint32_t& arrPointer)
+  T UnmarshalDBusTypeImpl(std::span<byte const> dbusType, uint32_t& arrPointer, std::vector<UnixFD> const& unixFDs)
   {
     if constexpr (IsDBusBasicType<T>)
     {
-      return UnmarshalDBusBasicType<T>(dbusType, arrPointer);
+      return UnmarshalDBusBasicType<T>(dbusType, arrPointer, unixFDs);
     }
     else
     {
-      return UnmarshalDBusContainer<T>(dbusType, arrPointer);
+      return UnmarshalDBusContainer<T>(dbusType, arrPointer, unixFDs);
     }
   }
 
   template <IsDBusType T>
-  T UnmarshalDBusType(std::span<byte const> dbusType, std::string const& signature, uint32_t& arrPointer)
+  T UnmarshalDBusType(std::span<byte const> dbusType, std::string const& signature, uint32_t& arrPointer,
+                      std::vector<UnixFD> const& unixFDs)
   {
     if (!IsDBusTypeCode(signature))
     {
@@ -1368,15 +1398,15 @@ namespace cxxbus
                                                   signature)};
     }
 
-    return UnmarshalDBusTypeImpl<T>(dbusType, arrPointer);
+    return UnmarshalDBusTypeImpl<T>(dbusType, arrPointer, unixFDs);
   }
 
   template <IsDBusType T>
     requires(!IsRawStringLiteral<std::decay_t<T>>)
-  T UnmarshalDBusType(std::vector<byte> const& dbusType, std::string const& signature)
+  T UnmarshalDBusTypeNoUnixFD(std::vector<byte> const& dbusType, std::string const& signature)
   {
     uint32_t arrPointer{};
-    T value{UnmarshalDBusType<T>(dbusType, signature, arrPointer)};
+    T value{UnmarshalDBusType<T>(dbusType, signature, arrPointer, {})};
 
     if (arrPointer != dbusType.size()) [[unlikely]]
     {
@@ -1387,13 +1417,30 @@ namespace cxxbus
 
     return value;
   }
-  template <IsDBusType T>
 
+  template <IsDBusType T>
     requires(!IsRawStringLiteral<std::decay_t<T>>)
   T UnmarshalDBusType(std::span<byte const> dbusType, std::string const& signature)
   {
     uint32_t arrPointer{};
-    T value{UnmarshalDBusType<T>(dbusType, signature, arrPointer)};
+    T value{UnmarshalDBusType<T>(dbusType, signature, arrPointer, {})};
+
+    if (arrPointer != dbusType.size()) [[unlikely]]
+    {
+      throw DBusMalformedInputError{
+          std::format("Deserialized {} but the incoming buffer (total size: {}) has {} bytes remaining",
+                      ConstexprTypeName<T>(), dbusType.size(), dbusType.size() - arrPointer)};
+    }
+
+    return value;
+  }
+
+  template <IsDBusType T>
+    requires(!IsRawStringLiteral<std::decay_t<T>>)
+  T UnmarshalDBusType(std::span<byte const> dbusType, std::string const& signature, std::vector<UnixFD> const& unixFDs)
+  {
+    uint32_t arrPointer{};
+    T value{UnmarshalDBusType<T>(dbusType, signature, arrPointer, unixFDs)};
 
     if (arrPointer != dbusType.size()) [[unlikely]]
     {

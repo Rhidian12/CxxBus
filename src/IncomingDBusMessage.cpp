@@ -69,12 +69,13 @@ namespace cxxbus
                  10>
           headerFields{};  // 10 header fields including 'INVALID' which we don't care about
 
-      uint32_t const arrLength{UnmarshalDBusType<uint32_t>(dbusMessage, "u", arrPointer)};
+      uint32_t const arrLength{UnmarshalDBusType<uint32_t>(dbusMessage, "u", arrPointer, {})};
 
       // Parse the header fields as we go rather than later having to search through our array
       while (true)
       {
-        auto const [code, data] = UnmarshalDBusType<std::tuple<uint8_t, FastVariant>>(dbusMessage, "(yv)", arrPointer);
+        auto const [code, data] =
+            UnmarshalDBusType<std::tuple<uint8_t, FastVariant>>(dbusMessage, "(yv)", arrPointer, {});
         switch (static_cast<HeaderFieldCode>(code))
         {
           case HeaderFieldCode::DESTINATION:

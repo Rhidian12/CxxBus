@@ -1460,6 +1460,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestNegotiatingUnixFDs)
           // in THIS test, the old FD is still alive
           EXPECT_NE(msg.Get<UnixFD>(), randomFD);
 
+          // Getting the FD should not give us the index from the message body
+          EXPECT_NE(static_cast<int32_t>(msg.Get<UnixFD>()), 0);
+
           // Let's verify though that the old FD is still alive
           EXPECT_NE(::dup(static_cast<int32_t>(msg.Get<UnixFD>())), -1);
 
@@ -1504,6 +1507,9 @@ TYPED_TEST(DBusConnectionTestSuite, TestUnixFDClosedBeforeSend)
 
           // Wait for the FD to get closed
           co_await chann.async_receive(boost::asio::use_awaitable);
+
+          // Getting the FD should not give us the index from the message body
+          EXPECT_NE(static_cast<int32_t>(msg.Get<UnixFD>()), 0);
 
           // The old Unix FD has been closed, but CxxBus should have kept a
           // duplicate open for us to use
@@ -1570,6 +1576,8 @@ TYPED_TEST(DBusConnectionTestSuite, TestFDsInVariants)
                                                 LOG_DEBUG(LOGGER, "Got message with Unix FDs!");
 
                                                 EXPECT_EQ(msg.GetHeader().GetNrOfUnixFDs(), 1);
+
+                                                EXPECT_NE(msg.Get<Variant>().UnmarshalData<UnixFD>(), 0);
 
                                                 co_return co_await conn2->SendMessageNoReply(DBusMessage::Reply(msg));
                                               });

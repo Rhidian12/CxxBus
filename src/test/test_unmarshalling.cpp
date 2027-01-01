@@ -12,33 +12,33 @@ struct UnmarshalTestSuite : ::testing::Test
 
 TEST_F(UnmarshalTestSuite, UnmarshalBoolean)
 {
-  EXPECT_EQ(UnmarshalDBusType<bool>({0x01, 0x00, 0x00, 0x00}, "b"), true);
-  EXPECT_EQ(UnmarshalDBusType<bool>({0x00, 0x00, 0x00, 0x00}, "b"), false);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<bool>({0x01, 0x00, 0x00, 0x00}, "b"), true);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<bool>({0x00, 0x00, 0x00, 0x00}, "b"), false);
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalIntegers)
 {
-  EXPECT_EQ(UnmarshalDBusType<uint8_t>({0x42}, "y"), 0x42);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<uint8_t>({0x42}, "y"), 0x42);
 
-  EXPECT_EQ(UnmarshalDBusType<int16_t>({0xFF, 0xFF}, "n"), -1);
-  EXPECT_EQ(UnmarshalDBusType<int16_t>({0x34, 0x12}, "n"), 0x1234);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<int16_t>({0xFF, 0xFF}, "n"), -1);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<int16_t>({0x34, 0x12}, "n"), 0x1234);
 
-  EXPECT_EQ(UnmarshalDBusType<uint16_t>({0x34, 0x12}, "q"), 0x1234);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<uint16_t>({0x34, 0x12}, "q"), 0x1234);
 
-  EXPECT_EQ(UnmarshalDBusType<int32_t>({0x00, 0x00, 0x00, 0x80}, "i"), std::numeric_limits<int32_t>::min());
-  EXPECT_EQ(UnmarshalDBusType<int32_t>({0x2A, 0x00, 0x00, 0x00}, "i"), 42);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<int32_t>({0x00, 0x00, 0x00, 0x80}, "i"), std::numeric_limits<int32_t>::min());
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<int32_t>({0x2A, 0x00, 0x00, 0x00}, "i"), 42);
 
-  EXPECT_EQ(UnmarshalDBusType<uint32_t>({0x2A, 0x00, 0x00, 0x00}, "u"), 42u);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<uint32_t>({0x2A, 0x00, 0x00, 0x00}, "u"), 42u);
 
-  EXPECT_EQ(UnmarshalDBusType<int64_t>({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, "x"), -1);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<int64_t>({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, "x"), -1);
 
-  EXPECT_EQ(UnmarshalDBusType<uint64_t>({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, "t"),
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<uint64_t>({0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}, "t"),
             std::numeric_limits<uint64_t>::max());
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalDouble)
 {
-  EXPECT_DOUBLE_EQ(UnmarshalDBusType<double>({0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF0, 0x3F}, "d"), 1.0);
+  EXPECT_DOUBLE_EQ(UnmarshalDBusTypeNoUnixFD<double>({0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xF0, 0x3F}, "d"), 1.0);
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalMultipleCompleteTypes)
@@ -50,7 +50,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalMultipleCompleteTypes)
       'H',  'i',  '!',  0x00,  // "Hi!" + null terminator
   };
 
-  auto result = UnmarshalDBusType<MultipleCompleteTypes<uint8_t, std::string>>(bytes, "ys");
+  auto result = UnmarshalDBusTypeNoUnixFD<MultipleCompleteTypes<uint8_t, std::string>>(bytes, "ys");
   EXPECT_EQ(std::get<0>(result.GetTypes()), 0xAA);
   EXPECT_EQ(std::get<1>(result.GetTypes()), "Hi!");
 
@@ -59,7 +59,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalMultipleCompleteTypes)
       0xF6, 0xFF, 0xFF, 0xFF,  // second int32 = -10
   };
 
-  auto result2 = UnmarshalDBusType<MultipleCompleteTypes<int32_t, int32_t>>(bytes, "ii");
+  auto result2 = UnmarshalDBusTypeNoUnixFD<MultipleCompleteTypes<int32_t, int32_t>>(bytes, "ii");
   EXPECT_EQ(std::get<0>(result2.GetTypes()), 10);
   EXPECT_EQ(std::get<1>(result2.GetTypes()), -10);
 }
@@ -67,14 +67,14 @@ TEST_F(UnmarshalTestSuite, UnmarshalMultipleCompleteTypes)
 TEST_F(UnmarshalTestSuite, UnmarshalString)
 {
   // u32 + null terminator
-  EXPECT_EQ(UnmarshalDBusType<std::string>({0x00, 0x00, 0x00, 0x00, 0x00}, "s"), "");
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<std::string>({0x00, 0x00, 0x00, 0x00, 0x00}, "s"), "");
 
   std::vector<byte> bytes{0x03, 0x00, 0x00, 0x00, 'H', 'i', '!', 0x00};
-  EXPECT_EQ(UnmarshalDBusType<std::string>(bytes, "s"), "Hi!");
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<std::string>(bytes, "s"), "Hi!");
 
   // "é" (U+00E9) is 2 bytes in UTF-8 (0xC3 0xA9)
   bytes = {0x02, 0x00, 0x00, 0x00, 0xC3, 0xA9, 0x00};
-  EXPECT_EQ(UnmarshalDBusType<std::string>(bytes, "s"), "\xC3\xA9");
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<std::string>(bytes, "s"), "\xC3\xA9");
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalObjectPath)
@@ -83,30 +83,31 @@ TEST_F(UnmarshalTestSuite, UnmarshalObjectPath)
   std::vector<byte> bytes = {0x10, 0x00, 0x00, 0x00, '/', 'o', 'r', 'g', '/', 'e', 'x',
                              'a',  'm',  'p',  'l',  'e', '/', 'F', 'o', 'o', 0x00};
 
-  EXPECT_EQ(UnmarshalDBusType<ObjectPath>(bytes, "o"), ObjectPath(path));
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<ObjectPath>(bytes, "o"), ObjectPath(path));
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalSignatureType)
 {
   std::vector<byte> bytes{0x02, 'a', 'i', 0x00};
-  EXPECT_EQ(UnmarshalDBusType<Signature>(bytes, "g"), Signature("ai"));
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<Signature>(bytes, "g"), Signature("ai"));
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalArray)
 {
-  EXPECT_EQ(UnmarshalDBusType<std::vector<uint32_t>>({0x00, 0x00, 0x00, 0x00}, "au"), (std::vector<uint32_t>{}));
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<std::vector<uint32_t>>({0x00, 0x00, 0x00, 0x00}, "au"),
+            (std::vector<uint32_t>{}));
 
   std::vector<byte> bytes{
       0x0C, 0x00, 0x00, 0x00,  // array byte length = 12
       0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00,
   };
-  EXPECT_EQ(UnmarshalDBusType<std::vector<uint32_t>>(bytes, "au"), (std::vector<uint32_t>{1, 2, 3}));
-  EXPECT_EQ((UnmarshalDBusType<std::array<uint32_t, 3>>(bytes, "au")), (std::array<uint32_t, 3>{1, 2, 3}));
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<std::vector<uint32_t>>(bytes, "au"), (std::vector<uint32_t>{1, 2, 3}));
+  EXPECT_EQ((UnmarshalDBusTypeNoUnixFD<std::array<uint32_t, 3>>(bytes, "au")), (std::array<uint32_t, 3>{1, 2, 3}));
 
-  EXPECT_THROW((UnmarshalDBusType<std::array<uint32_t, 1>>(bytes, "au")), DBusDeserializationError);
+  EXPECT_THROW((UnmarshalDBusTypeNoUnixFD<std::array<uint32_t, 1>>(bytes, "au")), DBusDeserializationError);
   try
   {
-    UnmarshalDBusType<std::array<uint32_t, 1>>(bytes, "au");
+    UnmarshalDBusTypeNoUnixFD<std::array<uint32_t, 1>>(bytes, "au");
   }
   catch (DBusDeserializationError const& ex)
   {
@@ -115,10 +116,10 @@ TEST_F(UnmarshalTestSuite, UnmarshalArray)
               "array the correct length?");
   }
 
-  EXPECT_THROW((UnmarshalDBusType<std::array<uint32_t, 6>>(bytes, "au")), DBusDeserializationError);
+  EXPECT_THROW((UnmarshalDBusTypeNoUnixFD<std::array<uint32_t, 6>>(bytes, "au")), DBusDeserializationError);
   try
   {
-    UnmarshalDBusType<std::array<uint32_t, 6>>(bytes, "au");
+    UnmarshalDBusTypeNoUnixFD<std::array<uint32_t, 6>>(bytes, "au");
   }
   catch (DBusDeserializationError const& ex)
   {
@@ -133,7 +134,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalArray)
       0x00, 0x00,                               // padding
       0x02, 0x00, 0x00, 0x00, 'b', 'c',  0x00,  // "bc"
   };
-  EXPECT_EQ(UnmarshalDBusType<std::vector<std::string>>(bytes, "as"), (std::vector<std::string>{"a", "bc"}));
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<std::vector<std::string>>(bytes, "as"), (std::vector<std::string>{"a", "bc"}));
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalVeryNestedArrayStructs)
@@ -190,7 +191,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalVeryNestedArrayStructs)
   };
   // clang-format on
 
-  EXPECT_EQ(UnmarshalDBusType<std::remove_cvref_t<decltype(vec)>>(bytes, "a(a(a(iii)))"), vec);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<std::remove_cvref_t<decltype(vec)>>(bytes, "a(a(a(iii)))"), vec);
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalStruct)
@@ -199,7 +200,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalStruct)
       0x01, 0x00, 0x00, 0x00,  // byte field + 3 pad bytes
       0x44, 0x33, 0x22, 0x11,  // uint32 field
   };
-  auto result = UnmarshalDBusType<std::tuple<uint8_t, uint32_t>>(bytes, "(yu)");
+  auto result = UnmarshalDBusTypeNoUnixFD<std::tuple<uint8_t, uint32_t>>(bytes, "(yu)");
   EXPECT_EQ(std::get<0>(result), 0x01);
   EXPECT_EQ(std::get<1>(result), 0x11223344u);
 }
@@ -210,7 +211,8 @@ TEST_F(UnmarshalTestSuite, UnmarshalMap)
       0x00, 0x00, 0x00, 0x00,  // array length = 0
       0x00, 0x00, 0x00, 0x00,  // pad to 8-byte boundary
   };
-  EXPECT_EQ((UnmarshalDBusType<std::map<uint32_t, uint32_t>>(bytes, "a{uu}")), (std::map<uint32_t, uint32_t>{}));
+  EXPECT_EQ((UnmarshalDBusTypeNoUnixFD<std::map<uint32_t, uint32_t>>(bytes, "a{uu}")),
+            (std::map<uint32_t, uint32_t>{}));
 
   bytes = {
       0x10, 0x00, 0x00, 0x00,  // array length = 16
@@ -220,7 +222,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalMap)
       0x02, 0x00, 0x00, 0x00,  // entry 2 key   = 2
       0x14, 0x00, 0x00, 0x00,  // entry 2 value = 20
   };
-  EXPECT_EQ((UnmarshalDBusType<std::map<uint32_t, uint32_t>>(bytes, "a{uu}")),
+  EXPECT_EQ((UnmarshalDBusTypeNoUnixFD<std::map<uint32_t, uint32_t>>(bytes, "a{uu}")),
             (std::map<uint32_t, uint32_t>{{1, 10}, {2, 20}}));
 
   bytes = {
@@ -232,7 +234,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalMap)
       0x02, 0x00, 0x00, 0x00,  // entry 2 key   = 2
       0xAD, 0xDE,              // entry 2 value = 0xDEAD
   };
-  EXPECT_EQ((UnmarshalDBusType<std::map<uint32_t, uint16_t>>(bytes, "a{uq}")),
+  EXPECT_EQ((UnmarshalDBusTypeNoUnixFD<std::map<uint32_t, uint16_t>>(bytes, "a{uq}")),
             (std::map<uint32_t, uint16_t>{{1, 0xBEEF}, {2, 0xDEAD}}));
 }
 
@@ -243,7 +245,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalVariant)
       0x00,                    // pad to 4-byte boundary
       0x2A, 0x00, 0x00, 0x00,  // value = 42
   };
-  Variant v = UnmarshalDBusType<Variant>(bytes, "v");
+  Variant v = UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v");
   EXPECT_EQ(v.GetSignature().GetSignature(), "u");
   EXPECT_EQ(v.UnmarshalData<uint32_t>(), 42u);
 
@@ -253,20 +255,21 @@ TEST_F(UnmarshalTestSuite, UnmarshalVariant)
       0x03, 0x00, 0x00, 0x00,  // string length = 3
       'H',  'i',  '!',  0x00,  // content + NUL
   };
-  v = UnmarshalDBusType<Variant>(bytes, "v");
+  v = UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v");
   EXPECT_EQ(v.GetSignature().GetSignature(), "s");
   EXPECT_EQ(v.UnmarshalData<std::string>(), "Hi!");
 
   // Our variant contains a u32, but we're trying to unmarshal a 'std::string'
   bytes = {0x01, 'u', 0x00, 0x00, 0x2A, 0x00, 0x00, 0x00};
-  EXPECT_THROW((UnmarshalDBusType<Variant>(bytes, "v").UnmarshalData<std::string>()), std::exception);
+  EXPECT_THROW((UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v").UnmarshalData<std::string>()), std::exception);
 
   // Variant containing empty array
   bytes = {
       0x02, 'a',  'u',  0x00,  // Signature
       0x00, 0x00, 0x00, 0x00   // empty array
   };
-  EXPECT_EQ(UnmarshalDBusType<Variant>(bytes, "v").UnmarshalData<std::vector<uint32_t>>(), std::vector<uint32_t>{});
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v").UnmarshalData<std::vector<uint32_t>>(),
+            std::vector<uint32_t>{});
 
   bytes = {
       0x05, 'a',  '{',  'u',  'u', '}', 0x00,  // Signature
@@ -275,7 +278,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalVariant)
       0x00, 0x00, 0x00, 0x00,                  // pad to 8-byte boundary
   };
 
-  EXPECT_EQ((UnmarshalDBusType<Variant>(bytes, "v").UnmarshalData<std::map<uint32_t, uint32_t>>()),
+  EXPECT_EQ((UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v").UnmarshalData<std::map<uint32_t, uint32_t>>()),
             (std::map<uint32_t, uint32_t>{}));
 
   // Variant containing array with 3 i32's
@@ -286,7 +289,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalVariant)
       0x02, 0x00, 0x00, 0x00,  // i32 = 2
       0x03, 0x00, 0x00, 0x00,  // i32 = 3
   };
-  EXPECT_EQ(UnmarshalDBusType<Variant>(bytes, "v").UnmarshalData<std::vector<int32_t>>(),
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v").UnmarshalData<std::vector<int32_t>>(),
             (std::vector<int32_t>{1, 2, 3}));
 
   // Variant containing a map with 2 kv pairs: {1, 2} and {3, 4}
@@ -301,7 +304,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalVariant)
       0x04, 0x00, 0x00, 0x00,                  // Value u32 #2: 4
   };
 
-  EXPECT_EQ((UnmarshalDBusType<Variant>(bytes, "v").UnmarshalData<std::map<uint32_t, uint32_t>>()),
+  EXPECT_EQ((UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v").UnmarshalData<std::map<uint32_t, uint32_t>>()),
             (std::map<uint32_t, uint32_t>{{1, 2}, {3, 4}}));
 }
 
@@ -312,7 +315,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalNestedVariant)
       0x01, 'y', 0x00,  // inner signature "y"
       0x07,             // inner value
   };
-  auto outer = UnmarshalDBusType<Variant>(bytes, "v");
+  auto outer = UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v");
   EXPECT_EQ(outer.GetSignature().GetSignature(), "v");
 
   auto inner = outer.UnmarshalData<Variant>();
@@ -336,7 +339,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalVariantWithNestedStruct)
       'D', 'B', 'u', 's', '!', 0x00  // string
   };
 
-  auto v = UnmarshalDBusType<Variant>(bytes, "v");
+  auto v = UnmarshalDBusTypeNoUnixFD<Variant>(bytes, "v");
   auto data = v.UnmarshalData<std::tuple<int, std::tuple<uint32_t, Variant>>>();
   EXPECT_EQ(std::get<0>(data), 42);
   EXPECT_EQ(std::get<0>(std::get<1>(data)), 24);
@@ -361,7 +364,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalVeryNestedMaps)
   };
 
   OuterMap expected{{1, MiddleMap{{2, InnerMap{{3, 30}}}}}};
-  EXPECT_EQ(UnmarshalDBusType<OuterMap>(bytes, "a{ua{ua{uu}}}"), expected);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<OuterMap>(bytes, "a{ua{ua{uu}}}"), expected);
 }
 
 TEST_F(UnmarshalTestSuite, UnmarshalVeryNestedStructs)
@@ -380,7 +383,7 @@ TEST_F(UnmarshalTestSuite, UnmarshalVeryNestedStructs)
   using Middle = std::tuple<uint8_t, Innermost>;
   using Outer = std::tuple<uint8_t, Middle>;
 
-  auto result = UnmarshalDBusType<Outer>(bytes, "(y(y(yu)))");
+  auto result = UnmarshalDBusTypeNoUnixFD<Outer>(bytes, "(y(y(yu)))");
   EXPECT_EQ(std::get<0>(result), 0xAA);
   EXPECT_EQ(std::get<0>(std::get<1>(result)), 0xBB);
   EXPECT_EQ(std::get<0>(std::get<1>(std::get<1>(result))), 0xCC);
@@ -406,40 +409,40 @@ TEST_F(UnmarshalTestSuite, UnmarshalStructContainingMapContainingStructContainin
   };
 
   Outer expected{0xAA, MapA{{1, InnerStruct{0xBB, MapB{{2, 20}}}}}};
-  EXPECT_EQ(UnmarshalDBusType<Outer>(bytes, "(ya{u(ya{uu})})"), expected);
+  EXPECT_EQ(UnmarshalDBusTypeNoUnixFD<Outer>(bytes, "(ya{u(ya{uu})})"), expected);
 }
 
 TEST_F(UnmarshalTestSuite, BufferTooShort)
 {
   // "u" needs 4 bytes; only 2 are provided.
-  EXPECT_THROW(UnmarshalDBusType<uint32_t>({0x01, 0x02}, "u"), DBusMalformedInputError);
+  EXPECT_THROW(UnmarshalDBusTypeNoUnixFD<uint32_t>({0x01, 0x02}, "u"), DBusMalformedInputError);
 
   // String claims 10 bytes of size, we provide less
   std::vector<byte> bytes{0x0A, 0x00, 0x00, 0x00, 'H', 'i'};
-  EXPECT_THROW(UnmarshalDBusType<std::string>(bytes, "s"), DBusMalformedInputError);
+  EXPECT_THROW(UnmarshalDBusTypeNoUnixFD<std::string>(bytes, "s"), DBusMalformedInputError);
 }
 
 TEST_F(UnmarshalTestSuite, BufferTooLong)
 {
   // Array claims 100 bytes of content, buffer doesn't have that much.
   std::vector<byte> bytes{0x64, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
-  EXPECT_THROW((UnmarshalDBusType<std::vector<uint32_t>>(bytes, "au")), DBusMalformedInputError);
+  EXPECT_THROW((UnmarshalDBusTypeNoUnixFD<std::vector<uint32_t>>(bytes, "au")), DBusMalformedInputError);
 
   // A u8 needs only 1 byte, leaving 1 unparsed byte, this should be an error
-  EXPECT_THROW(UnmarshalDBusType<uint8_t>({0x01, 0x02}, "y"), DBusMalformedInputError);
+  EXPECT_THROW(UnmarshalDBusTypeNoUnixFD<uint8_t>({0x01, 0x02}, "y"), DBusMalformedInputError);
 }
 
 TEST_F(UnmarshalTestSuite, ThrowsOnInvalidSignatureCharacter)
 {
   // 'Z' is not a valid D-Bus type code.
-  EXPECT_THROW(UnmarshalDBusType<uint8_t>({0x01}, "Z"), DBusInvalidSignatureError);
+  EXPECT_THROW(UnmarshalDBusTypeNoUnixFD<uint8_t>({0x01}, "Z"), DBusInvalidSignatureError);
 
   std::vector<byte> bytes{0x00, 0x00, 0x00, 0x00, 0x00};
-  EXPECT_THROW(UnmarshalDBusType<uint32_t>(bytes, "s"), DBusInvalidSignatureError);
+  EXPECT_THROW(UnmarshalDBusTypeNoUnixFD<uint32_t>(bytes, "s"), DBusInvalidSignatureError);
 }
 
 TEST_F(UnmarshalTestSuite, ThrowsOnUnbalancedStructParens)
 {
   std::vector<byte> bytes{0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00};
-  EXPECT_THROW((UnmarshalDBusType<std::tuple<uint32_t, uint32_t>>(bytes, "(uu")), DBusInvalidSignatureError);
+  EXPECT_THROW((UnmarshalDBusTypeNoUnixFD<std::tuple<uint32_t, uint32_t>>(bytes, "(uu")), DBusInvalidSignatureError);
 }
