@@ -999,17 +999,9 @@ namespace cxxbus
       cmsg->cmsg_len = CMSG_LEN(sizeof(int));
       cmsg->cmsg_level = SOL_SOCKET;
       cmsg->cmsg_type = SCM_RIGHTS;
-      // We duplicate the FD here in case the user wants to close the FD after sending it
-      // TODO: Might make more sense to do the above step when we're putting it in DBusMessage rather than when we're
-      // serializing the message. Theoretically there could be quite some time between these 2 points
+
       // TODO: Only supports 1 FD instead of an array
-      int32_t fd = ::dup(static_cast<int32_t>(fds.front()));
-      if (fd == -1)
-      {
-        LOG_ERROR(LOGGER, "The Unix FD could not be duplicated prior to sending: {}", ::strerror(errno));
-        throw std::runtime_error{
-            std::format("The Unix FD could not be duplicated prior to sending: {}", ::strerror(errno))};
-      }
+      int32_t fd = static_cast<int32_t>(fds.front());
       std::memcpy(CMSG_DATA(cmsg), &fd, sizeof(int32_t));
 
       ssize_t sentBytes{};
